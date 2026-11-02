@@ -699,60 +699,6 @@ input, select, textarea {
   color: #fcd34d;
 }
 
-/* Blockbench & Embedded Asset Enhancements */
-.bbmodel-banner {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(139, 92, 246, 0.08) 100%);
-  border: 1px solid rgba(129, 140, 248, 0.35);
-  border-radius: 10px;
-  padding: 0.85rem 1rem;
-  margin-bottom: 1.25rem;
-}
-
-.bbmodel-banner-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: #c7d2fe;
-  font-size: 0.92rem;
-  font-weight: 600;
-  margin-bottom: 0.25rem;
-}
-
-.bbmodel-banner-text {
-  font-size: 0.82rem;
-  color: #9ba3be;
-  line-height: 1.4;
-  margin: 0;
-}
-
-.embedded-asset-pill {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  background-color: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.25);
-  padding: 0.65rem 0.85rem;
-  border-radius: 8px;
-}
-
-.embedded-asset-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.embedded-asset-title {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: #f0f2f8;
-}
-
-.embedded-asset-sub {
-  font-size: 0.76rem;
-  color: #9ba3be;
-  font-family: var(--font-mono);
-}
-
 .btn-text-action {
   font-size: 0.78rem;
   color: #818cf8;

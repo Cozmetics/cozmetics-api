@@ -10,7 +10,6 @@ export const MAX_ENTRY_COUNT = 60;
 
 export const ALLOWED_EXTENSIONS = new Set([
   'json',
-  'bbmodel',
   'png',
   'apng',
   'webp',

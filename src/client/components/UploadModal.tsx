@@ -65,7 +65,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
   const [translateY, setTranslateY] = useState(0.0);
   const [scale, setScale] = useState(1.0);
   const [staticLighting, setStaticLighting] = useState(false);
-  const [showTextureOverride, setShowTextureOverride] = useState(false);
   const [activePreset, setActivePreset] = useState<string | null>(null);
 
   // Status & Validation
@@ -186,7 +185,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
       const inspectRes = await inspectUploadedFiles(uploadRes.uploadId);
       setInspection(inspectRes);
 
-      // Include all session files, including auto-extracted textures from .bbmodel
+      // Include all session files
       if (inspectRes.files && inspectRes.files.length > 0) {
         setUploadedFiles(inspectRes.files.map((f: any) => f.relativePath));
       }
@@ -210,13 +209,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
       }
       if (inspectRes.suggestedTranslateY !== undefined) {
         setTranslateY(inspectRes.suggestedTranslateY);
-      }
-      if (inspectRes.modelFormat === 'blockbench') {
-        if (inspectRes.suggestedScale === 0.35 || inspectRes.suggestedScale === 0.45) {
-          setActivePreset('shoulder');
-        } else if (inspectRes.suggestedSlot === 'HEAD') {
-          setActivePreset('head');
-        }
       }
 
       // Auto-populate thumbnail file
@@ -436,7 +428,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
               {uploading ? 'Uploading and analyzing assets...' : 'Drop models, textures, animations, or ZIP archive'}
             </div>
             <div className="dropzone-desc">
-              Supports .geo.json, .bbmodel, animations & textures (.png, .webp, .gif, .apng, .jpg, .bmp, .tiff) • Multiple uploads allowed
+              Supports .geo.json, animations & textures (.png, .webp, .gif, .apng, .jpg, .bmp, .tiff) • Multiple uploads allowed
             </div>
           </div>
 
@@ -456,7 +448,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
                   const ext = fn.split('.').pop()?.toLowerCase();
                   const isModel =
                     fn.endsWith('.geo.json') ||
-                    fn.endsWith('.bbmodel') ||
                     (fn.endsWith('.json') && !fn.includes('anim') && !fn.includes('manifest'));
                   const isAnim = fn.includes('anim') || fn.endsWith('.animation.json');
                   const isTex = isImageFile(fn);
@@ -538,19 +529,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
             </div>
           )}
 
-          {/* Blockbench 3D Model Banner if detected */}
-          {((modelFile || '').toLowerCase().endsWith('.bbmodel') || inspection?.modelFormat === 'blockbench') && (
-            <div className="bbmodel-banner">
-              <div className="bbmodel-banner-header">
-                <Box size={18} color="#818cf8" />
-                <span>Blockbench Model Detected (.bbmodel)</span>
-              </div>
-              <p className="bbmodel-banner-text">
-                Embedded textures and animations are handled automatically. Redundant manual pickers (.animation.json) have been hidden.
-              </p>
-            </div>
-          )}
-
           {/* 2. Configuration Form */}
           <div className="form-grid">
             <div className="form-group">
@@ -611,7 +589,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
 
             {/* Model Selection */}
             <div className="form-group">
-              <label className="form-label">Model File (.geo.json or .bbmodel)</label>
+              <label className="form-label">Model File (.geo.json)</label>
               <select
                 className="form-control"
                 value={modelFile}
@@ -619,7 +597,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
               >
                 <option value="">-- Choose Model File --</option>
                 {uploadedFiles
-                  .filter((f) => f.endsWith('.json') || f.endsWith('.bbmodel'))
+                  .filter((f) => f.endsWith('.geo.json') || (f.endsWith('.json') && !f.includes('anim') && !f.includes('manifest')))
                   .map((f) => (
                     <option key={f} value={f}>
                       {f}
@@ -629,74 +607,29 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
             </div>
 
             {/* Texture File Selection */}
-            {((modelFile || '').toLowerCase().endsWith('.bbmodel') || inspection?.modelFormat === 'blockbench') && textureFile ? (
-              <div className="form-group">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label className="form-label">Texture File</label>
-                  <button
-                    type="button"
-                    className="btn-text-action"
-                    onClick={() => setShowTextureOverride(!showTextureOverride)}
-                  >
-                    {showTextureOverride ? 'Use embedded texture' : 'Override texture file'}
-                  </button>
-                </div>
-                {!showTextureOverride ? (
-                  <div className="embedded-asset-pill">
-                    <CheckCircle2 size={16} color="#10b981" />
-                    <div className="embedded-asset-info">
-                      <span className="embedded-asset-title">Auto-extracted from .bbmodel</span>
-                      <span className="embedded-asset-sub">{textureFile}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <select
-                    className="form-control"
-                    value={textureFile}
-                    onChange={(e) => setTextureFile(e.target.value)}
-                  >
-                    <option value="">-- Choose Texture File --</option>
-                    {uploadedFiles
-                      .filter((f) => isImageFile(f))
-                      .map((f) => {
-                        const inspected = inspection?.files.find((file) => file.relativePath === f);
-                        const tag = inspected?.imageFormat
-                          ? ` [${inspected.imageFormat}${inspected.isAnimatedImage ? ' • Animated' : ''}]`
-                          : '';
-                        return (
-                          <option key={f} value={f}>
-                            {f}{tag}
-                          </option>
-                        );
-                      })}
-                  </select>
-                )}
-              </div>
-            ) : (
-              <div className="form-group">
-                <label className="form-label">Texture File (PNG, APNG, WebP, GIF, JPEG, BMP, TIFF)</label>
-                <select
-                  className="form-control"
-                  value={textureFile}
-                  onChange={(e) => setTextureFile(e.target.value)}
-                >
-                  <option value="">-- Choose Texture File --</option>
-                  {uploadedFiles
-                    .filter((f) => isImageFile(f))
-                    .map((f) => {
-                      const inspected = inspection?.files.find((file) => file.relativePath === f);
-                      const tag = inspected?.imageFormat
-                        ? ` [${inspected.imageFormat}${inspected.isAnimatedImage ? ' • Animated' : ''}]`
-                        : '';
-                      return (
-                        <option key={f} value={f}>
-                          {f}{tag}
-                        </option>
-                      );
-                    })}
-                </select>
-              </div>
-            )}
+            <div className="form-group">
+              <label className="form-label">Texture File (PNG, APNG, WebP, GIF, JPEG, BMP, TIFF)</label>
+              <select
+                className="form-control"
+                value={textureFile}
+                onChange={(e) => setTextureFile(e.target.value)}
+              >
+                <option value="">-- Choose Texture File --</option>
+                {uploadedFiles
+                  .filter((f) => isImageFile(f))
+                  .map((f) => {
+                    const inspected = inspection?.files.find((file) => file.relativePath === f);
+                    const tag = inspected?.imageFormat
+                      ? ` [${inspected.imageFormat}${inspected.isAnimatedImage ? ' • Animated' : ''}]`
+                      : '';
+                    return (
+                      <option key={f} value={f}>
+                        {f}{tag}
+                      </option>
+                    );
+                  })}
+              </select>
+            </div>
 
             {/* Static / Animated Card Thumbnail */}
             <div className="form-group">
@@ -714,10 +647,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
                     const tag = inspected?.imageFormat
                       ? ` [${inspected.imageFormat}${inspected.isAnimatedImage ? ' • Animated' : ''}]`
                       : '';
-                    const isExtracted = f === textureFile && ((modelFile || '').toLowerCase().endsWith('.bbmodel') || inspection?.modelFormat === 'blockbench');
                     return (
                       <option key={f} value={f}>
-                        {f}{isExtracted ? ' (Auto-extracted texture)' : tag}
+                        {f}{tag}
                       </option>
                     );
                   })}
@@ -734,32 +666,42 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
               />
             </div>
 
-            {/* Animation Section: If BBModel, hide external .animation.json picker! */}
-            {((modelFile || '').toLowerCase().endsWith('.bbmodel') || inspection?.modelFormat === 'blockbench') ? (
+            {/* Animation Section */}
+            <div className="form-group full-width" style={{ marginTop: '0.5rem' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={isAnimated}
+                  onChange={(e) => setIsAnimated(e.target.checked)}
+                  style={{ width: '18px', height: '18px', accentColor: '#6366f1' }}
+                />
+                <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>This cosmetic is animated</span>
+              </label>
+            </div>
+
+            {isAnimated && (
               <>
-                <div className="form-group full-width" style={{ marginTop: '0.5rem' }}>
-                  <div
-                    className="embedded-asset-pill"
-                    style={{
-                      backgroundColor: 'rgba(99, 102, 241, 0.08)',
-                      borderColor: 'rgba(99, 102, 241, 0.3)'
-                    }}
+                <div className="form-group">
+                  <label className="form-label">Animation File (.animation.json)</label>
+                  <select
+                    className="form-control"
+                    value={animationFile}
+                    onChange={(e) => setAnimationFile(e.target.value)}
                   >
-                    <Film size={16} color="#818cf8" />
-                    <div className="embedded-asset-info">
-                      <span className="embedded-asset-title">Embedded Animations (.bbmodel)</span>
-                      <span className="embedded-asset-sub">
-                        {inspection?.discoveredAnimations && inspection.discoveredAnimations.length > 0
-                          ? `Found ${inspection.discoveredAnimations.length} animation(s) directly in 3D model: [${inspection.discoveredAnimations.join(', ')}]. No external .animation.json required!`
-                          : 'No embedded animations detected in this .bbmodel file.'}
-                      </span>
-                    </div>
-                  </div>
+                    <option value="">-- Choose Animation File --</option>
+                    {uploadedFiles
+                      .filter((f) => f.endsWith('.json') && !f.endsWith('.geo.json') && !f.includes('manifest'))
+                      .map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                  </select>
                 </div>
 
-                {inspection?.discoveredAnimations && inspection.discoveredAnimations.length > 0 && (
-                  <div className="form-group full-width">
-                    <label className="form-label">Idle Animation Identifier</label>
+                <div className="form-group">
+                  <label className="form-label">Idle Animation Identifier</label>
+                  {inspection?.discoveredAnimations && inspection.discoveredAnimations.length > 0 ? (
                     <select
                       className="form-control"
                       value={idleAnimation}
@@ -772,70 +714,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
                         </option>
                       ))}
                     </select>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="form-group full-width" style={{ marginTop: '0.5rem' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}>
+                  ) : (
                     <input
-                      type="checkbox"
-                      checked={isAnimated}
-                      onChange={(e) => setIsAnimated(e.target.checked)}
-                      style={{ width: '18px', height: '18px', accentColor: '#6366f1' }}
+                      type="text"
+                      className="form-control"
+                      placeholder="e.g. animation.demon2024BloodDragonWings.idle"
+                      value={idleAnimation}
+                      onChange={(e) => setIdleAnimation(e.target.value)}
                     />
-                    <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>This cosmetic is animated</span>
-                  </label>
+                  )}
                 </div>
-
-                {isAnimated && (
-                  <>
-                    <div className="form-group">
-                      <label className="form-label">Animation File (.animation.json)</label>
-                      <select
-                        className="form-control"
-                        value={animationFile}
-                        onChange={(e) => setAnimationFile(e.target.value)}
-                      >
-                        <option value="">-- Choose Animation File --</option>
-                        {uploadedFiles
-                          .filter((f) => f.endsWith('.json'))
-                          .map((f) => (
-                            <option key={f} value={f}>
-                              {f}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div className="form-group">
-                      <label className="form-label">Idle Animation Identifier</label>
-                      {inspection?.discoveredAnimations && inspection.discoveredAnimations.length > 0 ? (
-                        <select
-                          className="form-control"
-                          value={idleAnimation}
-                          onChange={(e) => setIdleAnimation(e.target.value)}
-                        >
-                          <option value="">-- Select Idle Animation --</option>
-                          {inspection.discoveredAnimations.map((anim) => (
-                            <option key={anim} value={anim}>
-                              {anim}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          className="form-control"
-                          placeholder="e.g. animation.demon2024BloodDragonWings.idle"
-                          value={idleAnimation}
-                          onChange={(e) => setIdleAnimation(e.target.value)}
-                        />
-                      )}
-                    </div>
-                  </>
-                )}
               </>
             )}
 
@@ -846,9 +734,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
                   Scale & Position Presets
                 </label>
                 <span className="presets-hint">
-                  {((modelFile || '').toLowerCase().endsWith('.bbmodel') || inspection?.modelFormat === 'blockbench')
-                    ? 'Blockbench models are large by default. Select a preset to fit player attachments perfectly:'
-                    : 'Quickly set scale and positioning for player attachments:'}
+                  Quickly set scale and positioning for player attachments:
                 </span>
               </div>
               <div className="presets-buttons-grid">
