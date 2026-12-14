@@ -10,14 +10,17 @@ async function bootstrap() {
   fs.mkdirSync(config.thumbnailsDir, { recursive: true });
   fs.mkdirSync(config.tempDir, { recursive: true });
 
-  const { app, repo } = await createServer(config);
+  const { app, repo, discordBot } = await createServer(config);
+
+  // Start Discord bot if configured
+  await discordBot.start();
 
   // Check if first admin exists; if not, print helpful reminder
   const adminCount = repo.countAdmins();
-  if (adminCount === 0) {
+  if (adminCount === 0 && !config.discordClientId) {
     console.warn('\n[!] Notice: No admin accounts found in database.');
-    console.warn('    Create your first admin account by running:');
-    console.warn('    npm run create-admin -- --username <username> --password <password>\n');
+    console.warn('    Configure Discord OAuth2 in .env (DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_BOT_TOKEN)');
+    console.warn('    or create a local admin account with: npm run create-admin -- --username <user> --password <pass>\n');
   }
 
   try {
@@ -38,6 +41,7 @@ async function bootstrap() {
   // Graceful shutdown
   const shutdown = async (signal: string) => {
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+    await discordBot.stop();
     await app.close();
     process.exit(0);
   };

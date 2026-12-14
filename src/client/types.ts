@@ -1,5 +1,55 @@
+export type AdminPermission =
+  | 'upload_cosmetics'
+  | 'publish_cosmetics'
+  | 'delete_cosmetics'
+  | 'catalog_sync'
+  | 'view_logs'
+  | 'manage_bot_settings'
+  | 'manage_admins';
+
+export interface AdminProfile {
+  id: string;
+  username: string;
+  discordId: string | null;
+  avatarUrl: string | null;
+  role: 'owner' | 'admin';
+  permissions: AdminPermission[];
+}
+
+export interface StaffAdmin {
+  id: string;
+  username: string;
+  discordId: string | null;
+  avatarUrl: string | null;
+  role: 'owner' | 'admin';
+  permissions: AdminPermission[];
+  addedBy: string | null;
+  createdAt: number;
+}
+
+export interface AuditLogItem {
+  id: number;
+  action: string;
+  actor_id: string;
+  actor_name: string;
+  target: string | null;
+  details: string | null;
+  created_at: number;
+}
+
+export interface BotSettingsResponse {
+  settings: Record<string, string>;
+  botStatus: {
+    enabled: boolean;
+    ready: boolean;
+    tag: string | null;
+    guilds: number;
+  };
+}
+
 export interface CosmeticItem {
   id: string;
+  cosmetic_number?: number;
   name: string;
   category: 'PET' | 'WINGS' | 'AURA' | 'HEADWEAR' | 'FACE' | 'BACK' | 'FISTS' | 'BOOTS';
   slot: 'PET' | 'BODY' | 'HEAD' | 'ARMS' | 'LEGS';

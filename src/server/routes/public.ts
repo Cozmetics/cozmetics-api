@@ -40,6 +40,7 @@ export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository,
 
       return {
         id: item.id,
+        cosmetic_number: item.cosmetic_number,
         name: item.name,
         category: item.category,
         slot: item.slot,

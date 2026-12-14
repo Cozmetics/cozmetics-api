@@ -4,6 +4,7 @@ import { CosmeticCard } from './components/CosmeticCard.js';
 import { UploadModal } from './components/UploadModal.js';
 import { LoginModal } from './components/LoginModal.js';
 import { ManifestModal } from './components/ManifestModal.js';
+import { AdminPanelModal } from './components/AdminPanelModal.js';
 import {
   checkAuth,
   logout,
@@ -12,14 +13,14 @@ import {
   unpublishPackage,
   deletePackage
 } from './api.js';
-import { CosmeticItem } from './types.js';
+import { CosmeticItem, AdminProfile } from './types.js';
 import { Search, Filter, RefreshCw, PackageOpen } from 'lucide-react';
 
 const CATEGORIES = ['ALL', 'WINGS', 'PET', 'AURA', 'HEADWEAR', 'FACE', 'BACK', 'FISTS', 'BOOTS'] as const;
 
 export const App: React.FC = () => {
   const [isAdmin, setIsAdmin] = useState(false);
-  const [adminUsername, setAdminUsername] = useState<string | undefined>();
+  const [adminProfile, setAdminProfile] = useState<AdminProfile | undefined>();
   const [items, setItems] = useState<CosmeticItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -30,13 +31,15 @@ export const App: React.FC = () => {
   // Modals
   const [uploadOpen, setUploadOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [manifestItem, setManifestItem] = useState<CosmeticItem | null>(null);
 
   const refreshData = async () => {
     setLoading(true);
     const auth = await checkAuth();
     setIsAdmin(auth.authenticated);
-    setAdminUsername(auth.admin?.username);
+    setAdminProfile(auth.admin);
 
     try {
       if (auth.authenticated) {
@@ -49,6 +52,7 @@ export const App: React.FC = () => {
           // Map public catalogue to CosmeticItem shape
           const publicItems: CosmeticItem[] = (data.cosmetics || []).map((c: any) => ({
             id: c.id,
+            cosmetic_number: c.cosmetic_number,
             name: c.name,
             category: c.category,
             slot: c.slot || 'BODY',
@@ -81,6 +85,17 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get('auth_error');
+    if (err) {
+      if (err === 'not_authorized') {
+        setAuthError("You don't have permission to access Cozmetics Studio. Ask the Owner to grant you access.");
+      } else {
+        setAuthError(`Discord sign-in failed (${err}). Please try again.`);
+      }
+      setLoginOpen(true);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
     refreshData();
   }, []);
 
@@ -126,10 +141,12 @@ export const App: React.FC = () => {
     }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
+      const numStr = item.cosmetic_number !== undefined ? `#${item.cosmetic_number}` : '';
+      const matchNum = numStr.includes(q);
       const matchName = item.name.toLowerCase().includes(q);
       const matchId = item.id.toLowerCase().includes(q);
       const matchDesc = item.description?.toLowerCase().includes(q);
-      return matchName || matchId || matchDesc;
+      return matchNum || matchName || matchId || matchDesc;
     }
     return true;
   });
@@ -141,9 +158,13 @@ export const App: React.FC = () => {
     <div className="app-container">
       <Navbar
         isAdmin={isAdmin}
-        adminUsername={adminUsername}
+        admin={adminProfile}
         onOpenUpload={() => setUploadOpen(true)}
-        onOpenLogin={() => setLoginOpen(true)}
+        onOpenAdminPanel={() => setAdminPanelOpen(true)}
+        onOpenLogin={() => {
+          setAuthError(null);
+          setLoginOpen(true);
+        }}
         onLogout={handleLogout}
       />
 
@@ -241,8 +262,15 @@ export const App: React.FC = () => {
 
       <LoginModal
         isOpen={loginOpen}
+        initialError={authError}
         onClose={() => setLoginOpen(false)}
         onSuccess={() => refreshData()}
+      />
+
+      <AdminPanelModal
+        isOpen={adminPanelOpen}
+        admin={adminProfile}
+        onClose={() => setAdminPanelOpen(false)}
       />
 
       <ManifestModal

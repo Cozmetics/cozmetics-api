@@ -47,7 +47,12 @@ export const CosmeticCard: React.FC<CosmeticCardProps> = ({
 
       <div className="card-body">
         <div className="card-header-row">
-          <h3 className="card-title">{item.name}</h3>
+          <h3 className="card-title">
+            {item.cosmetic_number !== undefined && (
+              <span className="card-number-tag">#{item.cosmetic_number}</span>
+            )}{' '}
+            {item.name}
+          </h3>
           <span className="card-version">v{item.version}</span>
         </div>
 

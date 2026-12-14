@@ -1,7 +1,30 @@
 import { DatabaseSync } from 'node:sqlite';
 
+export type AdminRole = 'owner' | 'admin';
+
+export const ALL_PERMISSIONS = [
+  'upload_cosmetics',
+  'publish_cosmetics',
+  'delete_cosmetics',
+  'catalog_sync',
+  'view_logs',
+  'manage_bot_settings',
+  'manage_admins'
+] as const;
+
+export type AdminPermission = (typeof ALL_PERMISSIONS)[number];
+
+export const DEFAULT_ADMIN_PERMISSIONS: AdminPermission[] = [
+  'upload_cosmetics',
+  'publish_cosmetics',
+  'catalog_sync',
+  'view_logs'
+];
+
 export interface CosmeticRecord {
   id: string;
+  cosmetic_number?: number;
+  discord_message_id?: string | null;
   name: string;
   category: string;
   slot: string;
@@ -29,6 +52,21 @@ export interface AdminRecord {
   username: string;
   password_hash: string;
   salt: string;
+  discord_id: string | null;
+  avatar_url: string | null;
+  role: AdminRole;
+  permissions: string;
+  added_by: string | null;
+  created_at: number;
+}
+
+export interface AuditLogRecord {
+  id: number;
+  action: string;
+  actor_id: string;
+  actor_name: string;
+  target: string | null;
+  details: string | null;
   created_at: number;
 }
 
@@ -71,29 +109,98 @@ export class Repository {
     return row ? (row as unknown as CosmeticRecord) : null;
   }
 
-  saveCosmetic(item: CosmeticRecord): void {
+  getCosmeticByNumber(cosmeticNumber: number): CosmeticRecord | null {
+    const stmt = this.db.prepare("SELECT * FROM cosmetics WHERE cosmetic_number = ?");
+    const row = stmt.get(cosmeticNumber);
+    return row ? (row as unknown as CosmeticRecord) : null;
+  }
+
+  searchCosmetics(query: string): CosmeticRecord[] {
+    const clean = query.trim().replace(/^#/, '');
+    if (/^\d+$/.test(clean)) {
+      const byNum = this.getCosmeticByNumber(parseInt(clean, 10));
+      if (byNum) return [byNum];
+    }
+    const like = `%${clean.toLowerCase()}%`;
+    const stmt = this.db.prepare(
+      "SELECT * FROM cosmetics WHERE LOWER(id) LIKE ? OR LOWER(name) LIKE ? ORDER BY cosmetic_number ASC LIMIT 10"
+    );
+    return stmt.all(like, like) as unknown as CosmeticRecord[];
+  }
+
+  allocateNextCosmeticNumber(): number {
+    const row = this.db
+      .prepare("SELECT value FROM catalogue_meta WHERE key = 'next_cosmetic_number'")
+      .get() as { value: string } | undefined;
+    const maxRow = this.db
+      .prepare("SELECT MAX(cosmetic_number) as maxNum FROM cosmetics")
+      .get() as { maxNum: number | null };
+    const currentNext = Math.max(
+      100,
+      row ? parseInt(row.value, 10) : 100,
+      (maxRow?.maxNum ?? 99) + 1
+    );
+    this.db
+      .prepare("INSERT OR REPLACE INTO catalogue_meta (key, value) VALUES ('next_cosmetic_number', ?)")
+      .run(String(currentNext + 1));
+    return currentNext;
+  }
+
+  saveCosmetic(item: CosmeticRecord): CosmeticRecord {
+    const existing = this.getCosmeticById(item.id);
+    const cosmeticNumber =
+      item.cosmetic_number ?? existing?.cosmetic_number ?? this.allocateNextCosmeticNumber();
+    const discordMessageId =
+      item.discord_message_id !== undefined
+        ? item.discord_message_id
+        : (existing?.discord_message_id ?? null);
+
     const stmt = this.db.prepare(`
       INSERT OR REPLACE INTO cosmetics (
-        id, name, category, slot, version, hash, package_filename, thumbnail_filename,
-        description, author, is_animated, model_filename, texture_filename,
-        animation_filename, idle_animation, translate_y, scale, static_lighting,
-        status, created_at, updated_at
+        id, cosmetic_number, discord_message_id, name, category, slot, version, hash,
+        package_filename, thumbnail_filename, description, author, is_animated,
+        model_filename, texture_filename, animation_filename, idle_animation,
+        translate_y, scale, static_lighting, status, created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?,
-        ?, ?, ?
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?
       )
     `);
 
     stmt.run(
-      item.id, item.name, item.category, item.slot, item.version, item.hash, item.package_filename, item.thumbnail_filename,
-      item.description, item.author, item.is_animated, item.model_filename, item.texture_filename,
-      item.animation_filename, item.idle_animation, item.translate_y, item.scale, item.static_lighting,
-      item.status, item.created_at, item.updated_at
+      item.id,
+      cosmeticNumber,
+      discordMessageId,
+      item.name,
+      item.category,
+      item.slot,
+      item.version,
+      item.hash,
+      item.package_filename,
+      item.thumbnail_filename,
+      item.description,
+      item.author,
+      item.is_animated,
+      item.model_filename,
+      item.texture_filename,
+      item.animation_filename,
+      item.idle_animation,
+      item.translate_y,
+      item.scale,
+      item.static_lighting,
+      item.status,
+      existing ? existing.created_at : item.created_at,
+      item.updated_at
     );
 
     this.bumpRevision();
+    return this.getCosmeticById(item.id)!;
+  }
+
+  updateDiscordMessageId(id: string, messageId: string | null): void {
+    this.db.prepare("UPDATE cosmetics SET discord_message_id = ? WHERE id = ?").run(messageId, id);
   }
 
   updateCosmeticStatus(id: string, status: 'published' | 'draft' | 'unpublished'): boolean {
@@ -117,12 +224,72 @@ export class Repository {
   }
 
   // Admins
-  createAdmin(id: string, username: string, passwordHash: string, salt: string): void {
+  createAdmin(
+    id: string,
+    username: string,
+    passwordHash: string,
+    salt: string,
+    options?: {
+      discordId?: string | null;
+      avatarUrl?: string | null;
+      role?: AdminRole;
+      permissions?: AdminPermission[];
+      addedBy?: string | null;
+    }
+  ): void {
+    const role: AdminRole = options?.role ?? 'owner';
+    const perms = options?.permissions ?? (role === 'owner' ? [...ALL_PERMISSIONS] : [...DEFAULT_ADMIN_PERMISSIONS]);
     const stmt = this.db.prepare(`
-      INSERT INTO admins (id, username, password_hash, salt, created_at)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO admins (id, username, password_hash, salt, discord_id, avatar_url, role, permissions, added_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    stmt.run(id, username, passwordHash, salt, Date.now());
+    stmt.run(
+      id,
+      username,
+      passwordHash,
+      salt,
+      options?.discordId ?? null,
+      options?.avatarUrl ?? null,
+      role,
+      JSON.stringify(perms),
+      options?.addedBy ?? null,
+      Date.now()
+    );
+  }
+
+  upsertDiscordAdmin(params: {
+    discordId: string;
+    username: string;
+    avatarUrl?: string | null;
+    role: AdminRole;
+    permissions?: AdminPermission[];
+    addedBy?: string | null;
+  }): AdminRecord {
+    const existing = this.getAdminByDiscordId(params.discordId);
+    if (existing) {
+      this.db
+        .prepare("UPDATE admins SET username = ?, avatar_url = ? WHERE id = ?")
+        .run(params.username, params.avatarUrl ?? existing.avatar_url, existing.id);
+      return this.getAdminById(existing.id)!;
+    }
+    const id = `discord_${params.discordId}`;
+    const perms = params.permissions ?? (params.role === 'owner' ? [...ALL_PERMISSIONS] : [...DEFAULT_ADMIN_PERMISSIONS]);
+    this.db
+      .prepare(`
+        INSERT INTO admins (id, username, password_hash, salt, discord_id, avatar_url, role, permissions, added_by, created_at)
+        VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        id,
+        params.username,
+        params.discordId,
+        params.avatarUrl ?? null,
+        params.role,
+        JSON.stringify(perms),
+        params.addedBy ?? null,
+        Date.now()
+      );
+    return this.getAdminById(id)!;
   }
 
   getAdminByUsername(username: string): AdminRecord | null {
@@ -131,10 +298,46 @@ export class Repository {
     return row ? (row as unknown as AdminRecord) : null;
   }
 
+  getAdminByDiscordId(discordId: string): AdminRecord | null {
+    const stmt = this.db.prepare("SELECT * FROM admins WHERE discord_id = ?");
+    const row = stmt.get(discordId);
+    return row ? (row as unknown as AdminRecord) : null;
+  }
+
   getAdminById(id: string): AdminRecord | null {
     const stmt = this.db.prepare("SELECT * FROM admins WHERE id = ?");
     const row = stmt.get(id);
     return row ? (row as unknown as AdminRecord) : null;
+  }
+
+  getAllAdmins(): AdminRecord[] {
+    const stmt = this.db.prepare("SELECT * FROM admins ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, created_at ASC");
+    return stmt.all() as unknown as AdminRecord[];
+  }
+
+  hasOwner(): boolean {
+    const row = this.db.prepare("SELECT COUNT(*) as cnt FROM admins WHERE role = 'owner'").get() as { cnt: number | bigint };
+    return Number(row.cnt) > 0;
+  }
+
+  hasDiscordAdmins(): boolean {
+    const row = this.db.prepare("SELECT COUNT(*) as cnt FROM admins WHERE discord_id IS NOT NULL").get() as { cnt: number | bigint };
+    return Number(row.cnt) > 0;
+  }
+
+  updateAdminPermissions(id: string, permissions: AdminPermission[]): boolean {
+    const res = this.db.prepare("UPDATE admins SET permissions = ? WHERE id = ?").run(JSON.stringify(permissions), id);
+    return res.changes > 0;
+  }
+
+  updateAdminRole(id: string, role: AdminRole): boolean {
+    const res = this.db.prepare("UPDATE admins SET role = ? WHERE id = ?").run(role, id);
+    return res.changes > 0;
+  }
+
+  deleteAdmin(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM admins WHERE id = ?").run(id);
+    return res.changes > 0;
   }
 
   countAdmins(): number {
@@ -151,15 +354,22 @@ export class Repository {
     stmt.run(token, adminId, expiresAt, Date.now());
   }
 
-  getSession(token: string): (SessionRecord & { username: string }) | null {
+  getSession(token: string): (SessionRecord & {
+    username: string;
+    discord_id: string | null;
+    avatar_url: string | null;
+    role: AdminRole;
+    permissions: string;
+  }) | null {
     const stmt = this.db.prepare(`
-      SELECT s.token, s.admin_id, s.expires_at, s.created_at, a.username
+      SELECT s.token, s.admin_id, s.expires_at, s.created_at,
+             a.username, a.discord_id, a.avatar_url, a.role, a.permissions
       FROM sessions s
       JOIN admins a ON s.admin_id = a.id
       WHERE s.token = ? AND s.expires_at > ?
     `);
     const row = stmt.get(token, Date.now());
-    return row ? (row as unknown as SessionRecord & { username: string }) : null;
+    return row ? (row as any) : null;
   }
 
   deleteSession(token: string): void {
@@ -168,6 +378,56 @@ export class Repository {
 
   pruneExpiredSessions(): void {
     this.db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
+  }
+
+  // Audit Logs
+  addAuditLog(entry: {
+    action: string;
+    actorId: string;
+    actorName: string;
+    target?: string | null;
+    details?: string | null;
+  }): void {
+    this.db
+      .prepare(`
+        INSERT INTO audit_logs (action, actor_id, actor_name, target, details, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        entry.action,
+        entry.actorId,
+        entry.actorName,
+        entry.target ?? null,
+        entry.details ?? null,
+        Date.now()
+      );
+  }
+
+  getAuditLogs(limit = 100, offset = 0): AuditLogRecord[] {
+    return this.db
+      .prepare("SELECT * FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
+      .all(limit, offset) as unknown as AuditLogRecord[];
+  }
+
+  // App / Bot Settings
+  getSetting(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  setSetting(key: string, value: string): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)")
+      .run(key, value, Date.now());
+  }
+
+  getAllSettings(): Record<string, string> {
+    const rows = this.db.prepare("SELECT key, value FROM app_settings").all() as Array<{ key: string; value: string }>;
+    const out: Record<string, string> = {};
+    for (const r of rows) {
+      out[r.key] = r.value;
+    }
+    return out;
   }
 }
 

@@ -1,21 +1,26 @@
 import React from 'react';
-import { Plus, LogIn, LogOut, ShieldCheck, ExternalLink } from 'lucide-react';
+import { Plus, LogIn, LogOut, ShieldCheck, Settings, MessageSquare } from 'lucide-react';
+import { AdminProfile } from '../types.js';
 
 interface NavbarProps {
   isAdmin: boolean;
-  adminUsername?: string;
+  admin?: AdminProfile;
   onOpenUpload: () => void;
+  onOpenAdminPanel: () => void;
   onOpenLogin: () => void;
   onLogout: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   isAdmin,
-  adminUsername,
+  admin,
   onOpenUpload,
+  onOpenAdminPanel,
   onOpenLogin,
   onLogout
 }) => {
+  const canUpload = admin?.role === 'owner' || admin?.permissions.includes('upload_cosmetics');
+
   return (
     <nav className="navbar">
       <div className="brand">
@@ -25,28 +30,42 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       <div className="nav-actions">
         <a
-          href="/api/catalog"
+          href="https://discord.gg/7JUVCNbFfS"
           target="_blank"
           rel="noreferrer"
-          className="btn-secondary"
-          style={{ fontSize: '0.8rem', padding: '0.45rem 0.85rem' }}
-          title="View published catalogue API JSON"
+          className="btn-discord"
+          title="Join the Cozmetics Discord Server"
         >
-          <ExternalLink size={14} />
-          <span>Live API</span>
+          <MessageSquare size={15} />
+          <span>Join Discord</span>
         </a>
 
         {isAdmin ? (
           <>
-            <button className="btn-primary" onClick={onOpenUpload}>
-              <Plus size={16} />
-              <span>Publish Cosmetic</span>
+            {canUpload && (
+              <button className="btn-primary" onClick={onOpenUpload}>
+                <Plus size={16} />
+                <span>Publish Cosmetic</span>
+              </button>
+            )}
+
+            <button className="btn-secondary" onClick={onOpenAdminPanel} title="Open Admin Panel">
+              <Settings size={15} />
+              <span>Admin Panel</span>
             </button>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.5rem' }}>
-              <span style={{ fontSize: '0.85rem', color: '#9ba3be', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <ShieldCheck size={16} color="#10b981" />
-                <strong>{adminUsername}</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.35rem' }}>
+              <span style={{ fontSize: '0.85rem', color: '#9ba3be', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                {admin?.avatarUrl ? (
+                  <img
+                    src={admin.avatarUrl}
+                    alt={admin.username}
+                    style={{ width: 22, height: 22, borderRadius: '50%' }}
+                  />
+                ) : (
+                  <ShieldCheck size={16} color="#10b981" />
+                )}
+                <strong>{admin?.username}</strong>
               </span>
               <button
                 className="btn-secondary"

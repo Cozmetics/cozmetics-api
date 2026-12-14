@@ -10,8 +10,9 @@ import { initDatabase } from './db/schema.js';
 import { Repository } from './db/repository.js';
 import { registerPublicRoutes } from './routes/public.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { CozmeticsDiscordBot } from './discord/bot.js';
 
-export async function createServer(config: AppConfig): Promise<{ app: FastifyInstance; repo: Repository }> {
+export async function createServer(config: AppConfig): Promise<{ app: FastifyInstance; repo: Repository; discordBot: CozmeticsDiscordBot }> {
   const app = fastify({
     logger: {
       level: config.isProduction ? 'info' : 'debug'
@@ -22,6 +23,7 @@ export async function createServer(config: AppConfig): Promise<{ app: FastifyIns
   // Database initialization
   const db = initDatabase(config.dbPath);
   const repo = new Repository(db);
+  const discordBot = new CozmeticsDiscordBot(config, repo);
 
   // Register cookie support
   await app.register(fastifyCookie, {
@@ -43,7 +45,7 @@ export async function createServer(config: AppConfig): Promise<{ app: FastifyIns
 
   // Register API routes
   registerPublicRoutes(app, repo, config);
-  registerAdminRoutes(app, repo, config);
+  registerAdminRoutes(app, repo, config, discordBot);
 
   // Serve Single-Page App (SPA) if compiled public directory exists
   const publicDir = path.resolve(process.cwd(), 'dist', 'public');
@@ -78,6 +80,6 @@ export async function createServer(config: AppConfig): Promise<{ app: FastifyIns
     });
   }
 
-  return { app, repo };
+  return { app, repo, discordBot };
 }
 

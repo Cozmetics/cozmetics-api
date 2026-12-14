@@ -1,6 +1,22 @@
-import { CosmeticItem, InspectionData } from './types.js';
+import {
+  CosmeticItem,
+  InspectionData,
+  AdminProfile,
+  StaffAdmin,
+  AuditLogItem,
+  BotSettingsResponse,
+  AdminPermission
+} from './types.js';
 
-export async function checkAuth(): Promise<{ authenticated: boolean; admin?: { id: string; username: string } }> {
+export async function fetchAuthConfig(): Promise<{ discordOAuthEnabled: boolean }> {
+  try {
+    const res = await fetch('/api/auth/config');
+    if (res.ok) return await res.json();
+  } catch {}
+  return { discordOAuthEnabled: false };
+}
+
+export async function checkAuth(): Promise<{ authenticated: boolean; admin?: AdminProfile }> {
   try {
     const res = await fetch('/api/admin/me');
     if (res.ok) {
@@ -156,5 +172,94 @@ export async function deletePackage(id: string): Promise<void> {
     const err = await res.json();
     throw new Error(err.message || 'Failed to delete');
   }
+}
+
+export async function fetchAuditLogs(limit = 100): Promise<AuditLogItem[]> {
+  const res = await fetch(`/api/admin/logs?limit=${limit}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to load logs');
+  }
+  const data = await res.json();
+  return data.logs || [];
+}
+
+export async function fetchStaff(): Promise<{ admins: StaffAdmin[]; availablePermissions: AdminPermission[] }> {
+  const res = await fetch('/api/admin/staff');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to load staff');
+  }
+  return await res.json();
+}
+
+export async function addStaffAdmin(payload: {
+  discordId: string;
+  username?: string;
+  permissions?: AdminPermission[];
+}): Promise<void> {
+  const res = await fetch('/api/admin/staff', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to add admin');
+  }
+}
+
+export async function updateStaffPermissions(adminId: string, permissions: AdminPermission[]): Promise<void> {
+  const res = await fetch(`/api/admin/staff/${encodeURIComponent(adminId)}/permissions`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ permissions })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to update permissions');
+  }
+}
+
+export async function removeStaffAdmin(adminId: string): Promise<void> {
+  const res = await fetch(`/api/admin/staff/${encodeURIComponent(adminId)}`, {
+    method: 'DELETE'
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to remove admin');
+  }
+}
+
+export async function fetchBotSettings(): Promise<BotSettingsResponse> {
+  const res = await fetch('/api/admin/settings');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to load bot settings');
+  }
+  return await res.json();
+}
+
+export async function updateBotSettings(payload: Record<string, string>): Promise<void> {
+  const res = await fetch('/api/admin/settings', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to save bot settings');
+  }
+}
+
+export async function triggerCatalogSync(): Promise<{ syncedCount: number }> {
+  const res = await fetch('/api/admin/catalog-sync', {
+    method: 'POST'
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || 'Failed to sync catalog');
+  }
+  return data;
 }
 

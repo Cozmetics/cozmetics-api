@@ -59,13 +59,78 @@ export function initDatabase(dbPath: string): DatabaseSync {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      action TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      target TEXT,
+      details TEXT,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
-  // Initialize catalogue revision counter if not present
+  // Safe column migrations for existing databases
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
+
+  ensureColumn('admins', 'discord_id', 'TEXT');
+  ensureColumn('admins', 'avatar_url', 'TEXT');
+  ensureColumn('admins', 'role', "TEXT NOT NULL DEFAULT 'admin'");
+  ensureColumn('admins', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('admins', 'added_by', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_discord_id ON admins(discord_id)');
+
+  ensureColumn('cosmetics', 'cosmetic_number', 'INTEGER');
+  ensureColumn('cosmetics', 'discord_message_id', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cosmetics_number ON cosmetics(cosmetic_number)');
+
+  // Backfill cosmetic_number starting at 100 for any existing cosmetics without one
+  const missingNums = db
+    .prepare('SELECT id FROM cosmetics WHERE cosmetic_number IS NULL ORDER BY created_at ASC')
+    .all() as Array<{ id: string }>;
+
+  const maxRow = db
+    .prepare('SELECT MAX(cosmetic_number) as maxNum FROM cosmetics')
+    .get() as { maxNum: number | null };
+  let nextNum = Math.max(100, (maxRow?.maxNum ?? 99) + 1);
+
+  if (missingNums.length > 0) {
+    const updateNum = db.prepare('UPDATE cosmetics SET cosmetic_number = ? WHERE id = ?');
+    for (const row of missingNums) {
+      updateNum.run(nextNum, row.id);
+      nextNum++;
+    }
+  }
+
+  // Initialize catalogue revision counter & next_cosmetic_number if not present
   const checkStmt = db.prepare("SELECT value FROM catalogue_meta WHERE key = 'revision'");
   const row = checkStmt.get() as { value: string } | undefined;
   if (!row) {
     db.prepare("INSERT INTO catalogue_meta (key, value) VALUES ('revision', '1')").run();
+  }
+
+  const nextNumRow = db
+    .prepare("SELECT value FROM catalogue_meta WHERE key = 'next_cosmetic_number'")
+    .get() as { value: string } | undefined;
+  if (!nextNumRow) {
+    db.prepare("INSERT INTO catalogue_meta (key, value) VALUES ('next_cosmetic_number', ?)").run(String(nextNum));
+  } else {
+    const storedNext = parseInt(nextNumRow.value, 10);
+    if (Number.isNaN(storedNext) || storedNext < nextNum) {
+      db.prepare("UPDATE catalogue_meta SET value = ? WHERE key = 'next_cosmetic_number'").run(String(nextNum));
+    }
   }
 
   return db;

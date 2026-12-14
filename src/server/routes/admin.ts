@@ -3,15 +3,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import AdmZip from 'adm-zip';
-import { Repository, CosmeticRecord } from '../db/repository.js';
+import {
+  Repository,
+  CosmeticRecord,
+  AdminPermission,
+  ALL_PERMISSIONS,
+  DEFAULT_ADMIN_PERMISSIONS
+} from '../db/repository.js';
 import { AppConfig } from '../config.js';
 import {
-  hashPassword,
   verifyPassword,
   generateSessionToken,
   createAuthMiddleware,
+  requirePermission,
+  requireOwner,
+  parsePermissions,
   SESSION_TTL_MS
 } from '../auth/auth.js';
+import { CozmeticsDiscordBot } from '../discord/bot.js';
 import { inspectDirectoryOrZip } from '../packager/inspector.js';
 import {
   ALLOWED_CATEGORIES,
@@ -21,8 +30,199 @@ import {
 } from '../packager/validator.js';
 import { buildCosmeticPackage } from '../packager/builder.js';
 
-export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, config: AppConfig) {
+export function registerAdminRoutes(
+  fastify: FastifyInstance,
+  repo: Repository,
+  config: AppConfig,
+  discordBot?: CozmeticsDiscordBot
+) {
   const requireAdmin = createAuthMiddleware(repo);
+
+  const getEffectiveOrigin = (request: FastifyRequest): string => {
+    const host = request.headers.host || `localhost:${config.port}`;
+    const proto =
+      (request.headers['x-forwarded-proto'] as string) ||
+      (host.includes('localhost') || host.includes('127.0.0.1') ? 'http' : config.isProduction ? 'https' : 'http');
+    if (host.includes('localhost') || host.includes('127.0.0.1')) {
+      return `${proto}://${host}`;
+    }
+    return config.baseUrl;
+  };
+
+  const getDiscordRedirectUri = (request: FastifyRequest): string => {
+    if (config.discordRedirectUri) return config.discordRedirectUri;
+    return `${getEffectiveOrigin(request)}/api/auth/discord/callback`;
+  };
+
+  // 0. Public auth config (tells frontend if Discord OAuth2 is enabled)
+  fastify.get('/api/auth/config', async () => {
+    return {
+      discordOAuthEnabled: Boolean(config.discordClientId && config.discordClientSecret)
+    };
+  });
+
+  // 0b. Discord OAuth2 Login Redirect
+  fastify.get('/api/auth/discord/login', async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!config.discordClientId || !config.discordClientSecret) {
+      return reply.status(503).send({
+        error: 'Service Unavailable',
+        message: 'Discord OAuth2 is not configured on the server.'
+      });
+    }
+
+    const state = crypto.randomBytes(16).toString('hex');
+    const redirectUri = getDiscordRedirectUri(request);
+    reply.setCookie('cozmetics_oauth_state', state, {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 300
+    });
+
+    const params = new URLSearchParams({
+      client_id: config.discordClientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'identify',
+      state
+    });
+
+    return reply.redirect(`https://discord.com/api/oauth2/authorize?${params.toString()}`);
+  });
+
+  // 0c. Discord OAuth2 Callback
+  fastify.get(
+    '/api/auth/discord/callback',
+    async (request: FastifyRequest<{ Querystring: { code?: string; state?: string; error?: string } }>, reply: FastifyReply) => {
+      if (request.query.error) {
+        return reply.redirect(`/?auth_error=${encodeURIComponent(request.query.error)}`);
+      }
+
+      const { code, state } = request.query;
+      const expectedState = request.cookies?.cozmetics_oauth_state;
+      reply.clearCookie('cozmetics_oauth_state', { path: '/' });
+
+      if (!code || !state || !expectedState || state !== expectedState) {
+        return reply.redirect('/?auth_error=invalid_state');
+      }
+
+      try {
+        const redirectUri = getDiscordRedirectUri(request);
+        const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: config.discordClientId,
+            client_secret: config.discordClientSecret,
+            grant_type: 'authorization_code',
+            code,
+            redirect_uri: redirectUri
+          })
+        });
+
+        if (!tokenRes.ok) {
+          return reply.redirect('/?auth_error=token_exchange_failed');
+        }
+
+        const tokenJson = (await tokenRes.json()) as { access_token?: string };
+        if (!tokenJson.access_token) {
+          return reply.redirect('/?auth_error=no_access_token');
+        }
+
+        const userRes = await fetch('https://discord.com/api/users/@me', {
+          headers: { Authorization: `Bearer ${tokenJson.access_token}` }
+        });
+        if (!userRes.ok) {
+          return reply.redirect('/?auth_error=user_fetch_failed');
+        }
+
+        const user = (await userRes.json()) as {
+          id: string;
+          username: string;
+          global_name?: string;
+          avatar?: string;
+        };
+
+        const displayName = user.global_name || user.username;
+        const avatarUrl = user.avatar
+          ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`
+          : null;
+
+        let admin = repo.getAdminByDiscordId(user.id);
+
+        // Determine if user is Owner (explicitly configured or first Discord login)
+        const isConfiguredOwner = Boolean(config.ownerDiscordId && config.ownerDiscordId === user.id);
+        const shouldBecomeFirstOwner = !config.ownerDiscordId && !repo.hasOwner();
+
+        if (isConfiguredOwner || shouldBecomeFirstOwner) {
+          admin = repo.upsertDiscordAdmin({
+            discordId: user.id,
+            username: displayName,
+            avatarUrl,
+            role: 'owner',
+            permissions: [...ALL_PERMISSIONS]
+          });
+          if (admin.role !== 'owner') {
+            repo.updateAdminRole(admin.id, 'owner');
+            repo.updateAdminPermissions(admin.id, [...ALL_PERMISSIONS]);
+            admin = repo.getAdminById(admin.id)!;
+          }
+        } else if (admin) {
+          // Refresh username & avatar
+          admin = repo.upsertDiscordAdmin({
+            discordId: user.id,
+            username: displayName,
+            avatarUrl,
+            role: admin.role
+          });
+        } else {
+          // Unauthorized user attempted login
+          repo.addAuditLog({
+            action: 'AUTH_DENIED',
+            actorId: user.id,
+            actorName: displayName,
+            target: 'Discord OAuth2',
+            details: `Unauthorized Discord user @${user.username} (${user.id}) tried to sign in.`
+          });
+          await discordBot?.logAdminAction(
+            'Unauthorized Login Attempt',
+            `<@${user.id}> (\`${user.username}\`) tried to sign in to Cozmetics Studio without permission.`,
+            displayName,
+            0xf59e0b
+          );
+          return reply.redirect('/?auth_error=not_authorized');
+        }
+
+        const sessionToken = generateSessionToken();
+        const expiresAt = Date.now() + SESSION_TTL_MS;
+        repo.createSession(sessionToken, admin.id, expiresAt);
+
+        repo.addAuditLog({
+          action: 'AUTH_LOGIN',
+          actorId: admin.discord_id || admin.id,
+          actorName: admin.username,
+          target: 'Web Studio',
+          details: `Signed in via Discord (${admin.role})`
+        });
+
+        reply.setCookie('cozmetics_session', sessionToken, {
+          path: '/',
+          httpOnly: true,
+          secure:
+            request.headers['x-forwarded-proto'] === 'https' ||
+            request.protocol === 'https' ||
+            (config.isProduction && !request.headers.host?.includes('localhost')),
+          sameSite: 'lax',
+          maxAge: Math.floor(SESSION_TTL_MS / 1000)
+        });
+
+        return reply.redirect('/');
+      } catch (err) {
+        fastify.log.error(err);
+        return reply.redirect('/?auth_error=oauth_error');
+      }
+    }
+  );
 
   // 1. Admin login with rate limiting
   fastify.post(
@@ -43,7 +243,7 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
       }
 
       const admin = repo.getAdminByUsername(rawUsername);
-      if (!admin) {
+      if (!admin || !admin.password_hash || !admin.salt) {
         return reply.status(401).send({ error: 'Unauthorized', message: 'Invalid credentials' });
       }
 
@@ -382,7 +582,7 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
     };
   }>(
     '/api/admin/packages',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
     async (request, reply) => {
       const data = request.body;
 
@@ -479,7 +679,20 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
         updated_at: now
       };
 
-      repo.saveCosmetic(record);
+      const saved = repo.saveCosmetic(record);
+
+      repo.addAuditLog({
+        action: 'COSMETIC_CREATE',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `#${saved.cosmetic_number} ${saved.id}`,
+        details: `Created/updated ${saved.name} (${saved.category} / ${saved.slot}, status: ${saved.status})`
+      });
+
+      await discordBot?.logCosmeticAction('added', saved, request.admin!.username);
+      if (saved.status === 'published') {
+        await discordBot?.syncCosmeticToCatalog(saved);
+      }
 
       // Clean up temp dir
       try {
@@ -488,10 +701,11 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
 
       return reply.send({
         success: true,
-        id: record.id,
-        version: record.version,
-        hash: record.hash,
-        status: record.status,
+        id: saved.id,
+        cosmeticNumber: saved.cosmetic_number,
+        version: saved.version,
+        hash: saved.hash,
+        status: saved.status,
         packageFilename,
         thumbnailFilename: thumbFilename,
         manifest: buildResult.manifestObj
@@ -502,7 +716,7 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
   // 9. Publish package
   fastify.post<{ Params: { id: string } }>(
     '/api/admin/packages/:id/publish',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('publish_cosmetics')] },
     async (request, reply) => {
       const id = request.params.id;
       const item = repo.getCosmeticById(id);
@@ -511,6 +725,17 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
       }
 
       repo.updateCosmeticStatus(id, 'published');
+      const updated = repo.getCosmeticById(id)!;
+      repo.addAuditLog({
+        action: 'COSMETIC_PUBLISH',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `#${updated.cosmetic_number} ${updated.id}`,
+        details: `Published ${updated.name}`
+      });
+      await discordBot?.logCosmeticAction('published', updated, request.admin!.username);
+      await discordBot?.syncCosmeticToCatalog(updated);
+
       return reply.send({
         success: true,
         id,
@@ -523,7 +748,7 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
   // 10. Unpublish package
   fastify.post<{ Params: { id: string } }>(
     '/api/admin/packages/:id/unpublish',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('publish_cosmetics')] },
     async (request, reply) => {
       const id = request.params.id;
       const item = repo.getCosmeticById(id);
@@ -532,6 +757,17 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
       }
 
       repo.updateCosmeticStatus(id, 'unpublished');
+      const updated = repo.getCosmeticById(id)!;
+      repo.addAuditLog({
+        action: 'COSMETIC_UNPUBLISH',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `#${updated.cosmetic_number} ${updated.id}`,
+        details: `Unpublished ${updated.name}`
+      });
+      await discordBot?.logCosmeticAction('unpublished', updated, request.admin!.username);
+      await discordBot?.syncCosmeticToCatalog(updated);
+
       return reply.send({
         success: true,
         id,
@@ -544,7 +780,7 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
   // 11. Delete package completely
   fastify.delete<{ Params: { id: string } }>(
     '/api/admin/packages/:id',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('delete_cosmetics')] },
     async (request, reply) => {
       const id = request.params.id;
       const item = repo.getCosmeticById(id);
@@ -555,16 +791,238 @@ export function registerAdminRoutes(fastify: FastifyInstance, repo: Repository, 
       // Delete package file and thumbnail
       const pkgPath = path.join(config.packagesDir, item.package_filename);
       const thumbPath = path.join(config.thumbnailsDir, item.thumbnail_filename);
+
+      await discordBot?.logCosmeticAction('deleted', item, request.admin!.username);
+      await discordBot?.deleteCosmeticFromCatalog(item.discord_message_id);
+
       fs.rmSync(pkgPath, { force: true });
       fs.rmSync(thumbPath, { force: true });
 
       repo.deleteCosmetic(id);
+      repo.addAuditLog({
+        action: 'COSMETIC_DELETE',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `#${item.cosmetic_number} ${item.id}`,
+        details: `Deleted ${item.name} permanently`
+      });
+
       return reply.send({
         success: true,
         id,
         message: `Cosmetic '${id}' deleted successfully`,
         revision: repo.getRevision()
       });
+    }
+  );
+
+  // 12. Audit Logs
+  fastify.get<{ Querystring: { limit?: string; offset?: string } }>(
+    '/api/admin/logs',
+    { preHandler: [requireAdmin, requirePermission('view_logs')] },
+    async (request) => {
+      const limit = Math.min(200, Math.max(1, parseInt(request.query.limit || '100', 10) || 100));
+      const offset = Math.max(0, parseInt(request.query.offset || '0', 10) || 0);
+      return {
+        logs: repo.getAuditLogs(limit, offset)
+      };
+    }
+  );
+
+  // 13. Staff / Admin Management
+  fastify.get('/api/admin/staff', { preHandler: requireAdmin }, async () => {
+    const admins = repo.getAllAdmins().map((a) => ({
+      id: a.id,
+      username: a.username,
+      discordId: a.discord_id,
+      avatarUrl: a.avatar_url,
+      role: a.role,
+      permissions: a.role === 'owner' ? [...ALL_PERMISSIONS] : parsePermissions(a.permissions),
+      addedBy: a.added_by,
+      createdAt: a.created_at
+    }));
+    return {
+      admins,
+      availablePermissions: ALL_PERMISSIONS
+    };
+  });
+
+  fastify.post<{ Body: { discordId?: string; username?: string; permissions?: AdminPermission[] } }>(
+    '/api/admin/staff',
+    { preHandler: [requireAdmin, requireOwner()] },
+    async (request, reply) => {
+      const discordId = request.body?.discordId?.trim();
+      if (!discordId || !/^\d{15,22}$/.test(discordId)) {
+        return reply.status(400).send({
+          error: 'Bad Request',
+          message: 'A valid Discord User ID (17-20 digits) is required.'
+        });
+      }
+
+      const username = request.body?.username?.trim() || `Discord User (${discordId})`;
+      const validPerms = Array.isArray(request.body?.permissions)
+        ? request.body.permissions.filter((p): p is AdminPermission => (ALL_PERMISSIONS as readonly string[]).includes(p))
+        : [...DEFAULT_ADMIN_PERMISSIONS];
+
+      const existing = repo.getAdminByDiscordId(discordId);
+      if (existing) {
+        return reply.status(409).send({ error: 'Conflict', message: 'This Discord user is already an admin.' });
+      }
+
+      const created = repo.upsertDiscordAdmin({
+        discordId,
+        username,
+        role: 'admin',
+        permissions: validPerms,
+        addedBy: request.admin!.username
+      });
+
+      repo.addAuditLog({
+        action: 'ADMIN_ADD',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `${created.username} (${discordId})`,
+        details: `Added via Web Admin Panel with permissions: [${validPerms.join(', ')}]`
+      });
+
+      await discordBot?.logAdminAction(
+        'Admin Added',
+        `<@${discordId}> was granted admin access by **${request.admin!.username}**.`,
+        request.admin!.username,
+        0x10b981
+      );
+
+      return reply.send({ success: true, admin: created });
+    }
+  );
+
+  fastify.patch<{ Params: { id: string }; Body: { permissions?: AdminPermission[] } }>(
+    '/api/admin/staff/:id/permissions',
+    { preHandler: [requireAdmin, requireOwner()] },
+    async (request, reply) => {
+      const target = repo.getAdminById(request.params.id);
+      if (!target) {
+        return reply.status(404).send({ error: 'Not Found', message: 'Admin not found' });
+      }
+      if (target.role === 'owner') {
+        return reply.status(400).send({ error: 'Bad Request', message: 'Owner always has all permissions.' });
+      }
+
+      const perms = Array.isArray(request.body?.permissions)
+        ? request.body.permissions.filter((p): p is AdminPermission => (ALL_PERMISSIONS as readonly string[]).includes(p))
+        : [];
+
+      repo.updateAdminPermissions(target.id, perms);
+      repo.addAuditLog({
+        action: 'ADMIN_PERMISSIONS',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `${target.username} (${target.discord_id || target.id})`,
+        details: `Updated permissions: [${perms.join(', ')}]`
+      });
+
+      return reply.send({ success: true, permissions: perms });
+    }
+  );
+
+  fastify.delete<{ Params: { id: string } }>(
+    '/api/admin/staff/:id',
+    { preHandler: [requireAdmin, requireOwner()] },
+    async (request, reply) => {
+      const target = repo.getAdminById(request.params.id);
+      if (!target) {
+        return reply.status(404).send({ error: 'Not Found', message: 'Admin not found' });
+      }
+      if (target.role === 'owner') {
+        return reply.status(400).send({ error: 'Bad Request', message: 'Cannot remove the Owner.' });
+      }
+
+      repo.deleteAdmin(target.id);
+      repo.addAuditLog({
+        action: 'ADMIN_REMOVE',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: `${target.username} (${target.discord_id || target.id})`,
+        details: 'Removed via Web Admin Panel'
+      });
+
+      await discordBot?.logAdminAction(
+        'Admin Removed',
+        `${target.discord_id ? `<@${target.discord_id}>` : target.username} was removed by **${request.admin!.username}**.`,
+        request.admin!.username,
+        0xef4444
+      );
+
+      return reply.send({ success: true });
+    }
+  );
+
+  // 14. Bot & Channel Settings + Manual Catalog Sync
+  fastify.get('/api/admin/settings', { preHandler: requireAdmin }, async () => {
+    return {
+      settings: repo.getAllSettings(),
+      botStatus: discordBot?.getStatus() ?? { enabled: false, ready: false, tag: null, guilds: 0 }
+    };
+  });
+
+  fastify.patch<{
+    Body: {
+      log_channel_id?: string;
+      catalog_channel_id?: string;
+      commands_channel_id?: string;
+      discord_guild_id?: string;
+    };
+  }>(
+    '/api/admin/settings',
+    { preHandler: [requireAdmin, requirePermission('manage_bot_settings')] },
+    async (request) => {
+      const allowedKeys = ['log_channel_id', 'catalog_channel_id', 'commands_channel_id', 'discord_guild_id'] as const;
+      const updated: string[] = [];
+      for (const key of allowedKeys) {
+        const val = request.body?.[key];
+        if (typeof val === 'string') {
+          repo.setSetting(key, val.trim());
+          updated.push(`${key}=${val.trim() || '(cleared)'}`);
+        }
+      }
+
+      if (updated.length > 0) {
+        repo.addAuditLog({
+          action: 'BOT_SETTINGS',
+          actorId: request.admin!.discordId || request.admin!.id,
+          actorName: request.admin!.username,
+          target: 'Discord Channels',
+          details: updated.join(', ')
+        });
+      }
+
+      return {
+        success: true,
+        settings: repo.getAllSettings()
+      };
+    }
+  );
+
+  fastify.post(
+    '/api/admin/catalog-sync',
+    { preHandler: [requireAdmin, requirePermission('catalog_sync')] },
+    async (request, reply) => {
+      const catalogChannelId = repo.getSetting('catalog_channel_id');
+      if (!catalogChannelId) {
+        return reply.status(400).send({
+          error: 'Bad Request',
+          message: 'No Catalog Channel ID configured. Set it in Bot Settings or run /setup catalog in Discord.'
+        });
+      }
+      const syncedCount = (await discordBot?.syncAllCatalog()) ?? 0;
+      repo.addAuditLog({
+        action: 'CATALOG_SYNC',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: catalogChannelId,
+        details: `Synced ${syncedCount} published cosmetic(s) via Web Admin Panel`
+      });
+      return { success: true, syncedCount };
     }
   );
 }

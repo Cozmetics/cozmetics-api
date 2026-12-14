@@ -32,6 +32,7 @@
     "@fastify/static": "^10.1.6",
     "adm-zip": "^0.6.1",
     "archiver": "^8.0.0",
+    "discord.js": "^14.28.1",
     "fastify": "^5.12.7"
   },
   "devDependencies": {
