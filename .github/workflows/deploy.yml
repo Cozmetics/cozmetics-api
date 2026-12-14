@@ -1,0 +1,45 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy Cozmetics API via SSH
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            cd "${{ secrets.VPS_APP_DIR || '/root/cozmetics' }}"
+
+            # Backup database before updating
+            if [ -f "data/metadata.db" ]; then
+              cp -f "data/metadata.db" "data/metadata.db.bak"
+            fi
+
+            # Pull latest code (data/ and .env are gitignored and untouched)
+            git fetch origin main
+            git reset --hard origin/main
+
+            # Install dependencies and build
+            npm ci
+            npm run build
+
+            # Restart service
+            if pm2 describe cozmetics >/dev/null 2>&1; then
+              pm2 restart cozmetics
+            elif pm2 describe cozmetics-api >/dev/null 2>&1; then
+              pm2 restart cozmetics-api
+            else
+              echo "Error: pm2 process 'cozmetics' not found."
+              exit 1
+            fi
