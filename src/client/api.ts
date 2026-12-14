@@ -187,6 +187,20 @@ export async function updateCosmetic(
   return data.item;
 }
 
+export async function uploadCosmeticThumbnail(id: string, file: File): Promise<CosmeticItem> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch(`/api/admin/packages/${encodeURIComponent(id)}/thumbnail`, {
+    method: 'POST',
+    body: formData
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || 'Failed to upload thumbnail');
+  }
+  return data.item;
+}
+
 export async function deletePackage(id: string): Promise<void> {
   const res = await fetch(`/api/admin/packages/${encodeURIComponent(id)}`, {
     method: 'DELETE'

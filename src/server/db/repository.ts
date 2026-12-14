@@ -214,6 +214,7 @@ export class Repository {
       translate_y: number;
       scale: number;
       static_lighting: number;
+      thumbnail_filename?: string;
       hash?: string;
     }
   ): CosmeticRecord | null {
@@ -225,7 +226,7 @@ export class Repository {
       .prepare(`
         UPDATE cosmetics
         SET name = ?, category = ?, slot = ?, description = ?, author = ?,
-            translate_y = ?, scale = ?, static_lighting = ?, hash = ?, updated_at = ?
+            translate_y = ?, scale = ?, static_lighting = ?, thumbnail_filename = ?, hash = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -237,6 +238,7 @@ export class Repository {
         updates.translate_y,
         updates.scale,
         updates.static_lighting,
+        updates.thumbnail_filename ?? existing.thumbnail_filename,
         updates.hash ?? existing.hash,
         now,
         id

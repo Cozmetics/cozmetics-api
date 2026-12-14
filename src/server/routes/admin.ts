@@ -886,6 +886,81 @@ export function registerAdminRoutes(
     }
   );
 
+  // 10c. Replace cosmetic thumbnail
+  fastify.post<{ Params: { id: string } }>(
+    '/api/admin/packages/:id/thumbnail',
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
+    async (request, reply) => {
+      const id = request.params.id;
+      const existing = repo.getCosmeticById(id);
+      if (!existing) {
+        return reply.status(404).send({ error: 'Not Found', message: `Cosmetic '${id}' not found` });
+      }
+
+      const file = await request.file();
+      if (!file) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'Thumbnail file is required' });
+      }
+
+      const ext = path.extname(file.filename || '.png').toLowerCase() || '.png';
+      const allowedExts = new Set(['.png', '.apng', '.webp', '.gif', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff']);
+      if (!allowedExts.has(ext)) {
+        return reply.status(400).send({ error: 'Bad Request', message: `Unsupported image extension '${ext}'` });
+      }
+
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.file) {
+        chunks.push(chunk);
+      }
+      const buffer = Buffer.concat(chunks);
+      if (buffer.length === 0) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'Uploaded thumbnail is empty' });
+      }
+
+      const safeId = id.replace(/:/g, '_').replace(/[^a-zA-Z0-9_-]/g, '');
+      const thumbFilename = `${safeId}${ext}`;
+      const destThumbPath = path.join(config.thumbnailsDir, thumbFilename);
+
+      if (existing.thumbnail_filename && existing.thumbnail_filename !== thumbFilename) {
+        fs.rmSync(path.join(config.thumbnailsDir, existing.thumbnail_filename), { force: true });
+      }
+      fs.writeFileSync(destThumbPath, buffer);
+
+      const updated = repo.updateCosmeticMetadata(id, {
+        name: existing.name,
+        category: existing.category,
+        slot: existing.slot,
+        description: existing.description,
+        author: existing.author,
+        translate_y: existing.translate_y,
+        scale: existing.scale,
+        static_lighting: existing.static_lighting,
+        thumbnail_filename: thumbFilename
+      });
+
+      if (updated) {
+        repo.addAuditLog({
+          action: 'COSMETIC_UPDATE',
+          actorId: request.admin!.discordId || request.admin!.id,
+          actorName: request.admin!.username,
+          target: `#${updated.cosmetic_number} ${updated.id}`,
+          details: `Updated thumbnail (${thumbFilename})`
+        });
+        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username);
+        if (updated.status === 'published') {
+          await discordBot?.syncCosmeticToCatalog(updated);
+        }
+      }
+
+      return reply.send({
+        success: true,
+        thumbnailFilename: thumbFilename,
+        item: updated,
+        revision: repo.getRevision()
+      });
+    }
+  );
+
   // 11. Delete package completely
   fastify.delete<{ Params: { id: string } }>(
     '/api/admin/packages/:id',

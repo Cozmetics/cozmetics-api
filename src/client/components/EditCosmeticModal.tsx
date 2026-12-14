@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { X, Save, Pencil } from 'lucide-react';
+import { X, Save, Pencil, Image as ImageIcon } from 'lucide-react';
 import { CosmeticItem } from '../types.js';
-import { updateCosmetic } from '../api.js';
+import { updateCosmetic, uploadCosmeticThumbnail } from '../api.js';
 
 interface EditCosmeticModalProps {
   item: CosmeticItem | null;
@@ -21,6 +21,8 @@ export const EditCosmeticModal: React.FC<EditCosmeticModalProps> = ({ item, onCl
   const [scale, setScale] = useState(1.0);
   const [translateY, setTranslateY] = useState(0.0);
   const [staticLighting, setStaticLighting] = useState(false);
+  const [newThumbFile, setNewThumbFile] = useState<File | null>(null);
+  const [newThumbPreview, setNewThumbPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -34,11 +36,20 @@ export const EditCosmeticModal: React.FC<EditCosmeticModalProps> = ({ item, onCl
       setScale(typeof item.scale === 'number' ? item.scale : 1.0);
       setTranslateY(typeof item.translate_y === 'number' ? item.translate_y : 0.0);
       setStaticLighting(Boolean(item.static_lighting));
+      setNewThumbFile(null);
+      setNewThumbPreview(null);
       setErrorMsg(null);
     }
   }, [item]);
 
   if (!item) return null;
+
+  const handleThumbPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setNewThumbFile(f);
+    setNewThumbPreview(URL.createObjectURL(f));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,6 +61,9 @@ export const EditCosmeticModal: React.FC<EditCosmeticModalProps> = ({ item, onCl
     setSaving(true);
     setErrorMsg(null);
     try {
+      if (newThumbFile) {
+        await uploadCosmeticThumbnail(item.id, newThumbFile);
+      }
       await updateCosmetic(item.id, {
         name: name.trim(),
         category,
@@ -185,6 +199,39 @@ export const EditCosmeticModal: React.FC<EditCosmeticModalProps> = ({ item, onCl
                   />
                   <span style={{ fontSize: '0.85rem' }}>Enable static fullbright lighting</span>
                 </label>
+              </div>
+
+              <div className="form-group full-width">
+                <label className="form-label">Card Thumbnail</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                  <img
+                    src={
+                      newThumbPreview ||
+                      `/api/thumbnails/${encodeURIComponent(item.thumbnail_filename)}?t=${item.updated_at}`
+                    }
+                    alt={item.name}
+                    style={{
+                      width: 64,
+                      height: 64,
+                      objectFit: 'contain',
+                      imageRendering: 'pixelated',
+                      backgroundColor: 'rgba(15, 23, 42, 0.6)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '8px',
+                      padding: '4px'
+                    }}
+                  />
+                  <label className="btn-secondary action-btn-sm" style={{ cursor: 'pointer' }}>
+                    <ImageIcon size={14} />
+                    <span>{newThumbFile ? newThumbFile.name : 'Replace Thumbnail Image'}</span>
+                    <input
+                      type="file"
+                      accept=".png,.apng,.webp,.gif,.jpg,.jpeg,.bmp,.tif,.tiff,image/*"
+                      onChange={handleThumbPick}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="form-group full-width">

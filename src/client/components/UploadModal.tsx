@@ -99,7 +99,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
     setTranslateY(0.0);
     setScale(1.0);
     setStaticLighting(false);
-    setShowTextureOverride(false);
     setActivePreset(null);
     setManifestPreview(null);
     setErrorMsg(null);
