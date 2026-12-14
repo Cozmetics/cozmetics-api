@@ -268,6 +268,14 @@ export class Repository {
     return false;
   }
 
+  resetCatalogue(): void {
+    this.db.prepare("DELETE FROM cosmetics").run();
+    this.db
+      .prepare("INSERT OR REPLACE INTO catalogue_meta (key, value) VALUES ('next_cosmetic_number', '100')")
+      .run();
+    this.bumpRevision();
+  }
+
   // Admins
   createAdmin(
     id: string,

@@ -66,6 +66,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
   const [scale, setScale] = useState(1.0);
   const [staticLighting, setStaticLighting] = useState(false);
   const [activePreset, setActivePreset] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Status & Validation
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -100,6 +101,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
     setScale(1.0);
     setStaticLighting(false);
     setActivePreset(null);
+    setShowAdvanced(false);
     setManifestPreview(null);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -543,13 +545,50 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
 
             <div className="form-group">
               <label className="form-label">Namespace Identifier</label>
-              <input
-                type="text"
-                className="form-control"
-                placeholder="cozmetics:blood_dragon_wings"
-                value={id}
-                onChange={(e) => setId(e.target.value)}
-              />
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  backgroundColor: 'var(--bg-primary)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  overflow: 'hidden'
+                }}
+              >
+                <span
+                  style={{
+                    padding: '0.55rem 0.65rem',
+                    backgroundColor: 'rgba(99, 102, 241, 0.16)',
+                    color: '#a5b4fc',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: '0.84rem',
+                    fontWeight: 600,
+                    borderRight: '1px solid var(--border)',
+                    userSelect: 'none'
+                  }}
+                >
+                  cozmetics:
+                </span>
+                <input
+                  type="text"
+                  className="form-control"
+                  style={{
+                    border: 'none',
+                    borderRadius: 0,
+                    background: 'transparent',
+                    flex: 1
+                  }}
+                  placeholder="blood_dragon_wings"
+                  value={id.startsWith('cozmetics:') ? id.slice('cozmetics:'.length) : id}
+                  onChange={(e) => {
+                    const raw = e.target.value
+                      .toLowerCase()
+                      .replace(/^cozmetics:/, '')
+                      .replace(/[^a-z0-9_]/g, '_');
+                    setId(raw ? `cozmetics:${raw}` : '');
+                  }}
+                />
+              </div>
             </div>
 
             <div className="form-group">
@@ -586,53 +625,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
               </select>
             </div>
 
-            {/* Model Selection */}
-            <div className="form-group">
-              <label className="form-label">Model File (.geo.json)</label>
-              <select
-                className="form-control"
-                value={modelFile}
-                onChange={(e) => setModelFile(e.target.value)}
-              >
-                <option value="">-- Choose Model File --</option>
-                {uploadedFiles
-                  .filter((f) => f.endsWith('.geo.json') || (f.endsWith('.json') && !f.includes('anim') && !f.includes('manifest')))
-                  .map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            {/* Texture File Selection */}
-            <div className="form-group">
-              <label className="form-label">Texture File (PNG, APNG, WebP, GIF, JPEG, BMP, TIFF)</label>
-              <select
-                className="form-control"
-                value={textureFile}
-                onChange={(e) => setTextureFile(e.target.value)}
-              >
-                <option value="">-- Choose Texture File --</option>
-                {uploadedFiles
-                  .filter((f) => isImageFile(f))
-                  .map((f) => {
-                    const inspected = inspection?.files.find((file) => file.relativePath === f);
-                    const tag = inspected?.imageFormat
-                      ? ` [${inspected.imageFormat}${inspected.isAnimatedImage ? ' • Animated' : ''}]`
-                      : '';
-                    return (
-                      <option key={f} value={f}>
-                        {f}{tag}
-                      </option>
-                    );
-                  })}
-              </select>
-            </div>
-
             {/* Static / Animated Card Thumbnail */}
             <div className="form-group">
-              <label className="form-label">Card Thumbnail (PNG, WebP, GIF, APNG, JPEG, BMP, TIFF)</label>
+              <label className="form-label">Card Thumbnail</label>
               <select
                 className="form-control"
                 value={thumbnailFile}
@@ -655,14 +650,48 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
               </select>
             </div>
 
+            {/* Model Selection */}
             <div className="form-group">
-              <label className="form-label">Package Version</label>
-              <input
-                type="text"
+              <label className="form-label">Model File (.geo.json)</label>
+              <select
                 className="form-control"
-                value={version}
-                onChange={(e) => setVersion(e.target.value)}
-              />
+                value={modelFile}
+                onChange={(e) => setModelFile(e.target.value)}
+              >
+                <option value="">-- Choose Model File --</option>
+                {uploadedFiles
+                  .filter((f) => f.endsWith('.geo.json') || (f.endsWith('.json') && !f.includes('anim') && !f.includes('manifest')))
+                  .map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {/* Texture File Selection */}
+            <div className="form-group">
+              <label className="form-label">Model Texture File</label>
+              <select
+                className="form-control"
+                value={textureFile}
+                onChange={(e) => setTextureFile(e.target.value)}
+              >
+                <option value="">-- Choose Texture File --</option>
+                {uploadedFiles
+                  .filter((f) => isImageFile(f))
+                  .map((f) => {
+                    const inspected = inspection?.files.find((file) => file.relativePath === f);
+                    const tag = inspected?.imageFormat
+                      ? ` [${inspected.imageFormat}${inspected.isAnimatedImage ? ' • Animated' : ''}]`
+                      : '';
+                    return (
+                      <option key={f} value={f}>
+                        {f}{tag}
+                      </option>
+                    );
+                  })}
+              </select>
             </div>
 
             {/* Animation Section */}
@@ -726,139 +755,14 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
               </>
             )}
 
-            {/* Transform & Sizing Presets */}
-            <div className="form-group full-width transform-presets-container">
-              <div className="presets-header">
-                <label className="form-label" style={{ marginBottom: 0 }}>
-                  Scale & Position Presets
-                </label>
-                <span className="presets-hint">
-                  Quickly set scale and positioning for player attachments:
-                </span>
-              </div>
-              <div className="presets-buttons-grid">
-                <button
-                  type="button"
-                  className={`preset-btn ${activePreset === 'shoulder' ? 'active' : ''}`}
-                  onClick={() => applyPreset('shoulder')}
-                >
-                  <span className="preset-btn-icon">🦜</span>
-                  <div className="preset-btn-info">
-                    <span className="preset-btn-title">Shoulder Pet</span>
-                    <span className="preset-btn-sub">Scale 0.35 • Y +0.65 • BODY</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className={`preset-btn ${activePreset === 'floating' ? 'active' : ''}`}
-                  onClick={() => applyPreset('floating')}
-                >
-                  <span className="preset-btn-icon">🐾</span>
-                  <div className="preset-btn-info">
-                    <span className="preset-btn-title">Floating Pet</span>
-                    <span className="preset-btn-sub">Scale 0.40 • Y +0.40 • PET</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className={`preset-btn ${activePreset === 'head' ? 'active' : ''}`}
-                  onClick={() => applyPreset('head')}
-                >
-                  <span className="preset-btn-icon">🎩</span>
-                  <div className="preset-btn-info">
-                    <span className="preset-btn-title">Headwear / Hat</span>
-                    <span className="preset-btn-sub">Scale 0.70 • Y 0.00 • HEAD</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className={`preset-btn ${activePreset === 'held' ? 'active' : ''}`}
-                  onClick={() => applyPreset('held')}
-                >
-                  <span className="preset-btn-icon">⚔️</span>
-                  <div className="preset-btn-info">
-                    <span className="preset-btn-title">Handheld Item</span>
-                    <span className="preset-btn-sub">Scale 0.50 • Y 0.00 • ARMS</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className={`preset-btn ${activePreset === 'full' ? 'active' : ''}`}
-                  onClick={() => applyPreset('full')}
-                >
-                  <span className="preset-btn-icon">📐</span>
-                  <div className="preset-btn-info">
-                    <span className="preset-btn-title">Original (1.0x)</span>
-                    <span className="preset-btn-sub">Scale 1.00 • Y 0.00</span>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* Transforms with Sliders and Number Inputs */}
             <div className="form-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label className="form-label">Scale Factor</label>
-                <span style={{ fontSize: '0.8rem', color: '#a5b4fc', fontFamily: 'var(--font-mono)' }}>{scale.toFixed(2)}x</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <input
-                  type="range"
-                  min="0.1"
-                  max="2.5"
-                  step="0.05"
-                  value={scale}
-                  onChange={(e) => {
-                    setScale(parseFloat(e.target.value));
-                    setActivePreset('custom');
-                  }}
-                  style={{ flex: 1, accentColor: '#6366f1' }}
-                />
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0.05"
-                  className="form-control"
-                  style={{ width: '90px' }}
-                  value={scale}
-                  onChange={(e) => {
-                    setScale(parseFloat(e.target.value) || 1.0);
-                    setActivePreset('custom');
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label className="form-label">Translate Y Offset</label>
-                <span style={{ fontSize: '0.8rem', color: '#a5b4fc', fontFamily: 'var(--font-mono)' }}>{translateY.toFixed(2)}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <input
-                  type="range"
-                  min="-1.5"
-                  max="1.5"
-                  step="0.05"
-                  value={translateY}
-                  onChange={(e) => {
-                    setTranslateY(parseFloat(e.target.value));
-                    setActivePreset('custom');
-                  }}
-                  style={{ flex: 1, accentColor: '#6366f1' }}
-                />
-                <input
-                  type="number"
-                  step="0.05"
-                  className="form-control"
-                  style={{ width: '90px' }}
-                  value={translateY}
-                  onChange={(e) => {
-                    setTranslateY(parseFloat(e.target.value) || 0.0);
-                    setActivePreset('custom');
-                  }}
-                />
-              </div>
+              <label className="form-label">Package Version</label>
+              <input
+                type="text"
+                className="form-control"
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+              />
             </div>
 
             <div className="form-group full-width">

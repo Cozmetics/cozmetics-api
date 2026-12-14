@@ -274,6 +274,7 @@ export const App: React.FC = () => {
         isOpen={adminPanelOpen}
         admin={adminProfile}
         onClose={() => setAdminPanelOpen(false)}
+        onCatalogReset={() => refreshData()}
       />
 
       <ManifestModal

@@ -300,3 +300,14 @@ export async function triggerCatalogSync(): Promise<{ syncedCount: number }> {
   return data;
 }
 
+export async function resetCatalogue(): Promise<{ clearedCount: number }> {
+  const res = await fetch('/api/admin/catalog-reset', {
+    method: 'POST'
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || 'Failed to reset catalogue');
+  }
+  return data;
+}
+

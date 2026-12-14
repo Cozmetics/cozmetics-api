@@ -29,13 +29,15 @@ import {
   removeStaffAdmin,
   fetchBotSettings,
   updateBotSettings,
-  triggerCatalogSync
+  triggerCatalogSync,
+  resetCatalogue
 } from '../api.js';
 
 interface AdminPanelModalProps {
   isOpen: boolean;
   admin: AdminProfile | undefined;
   onClose: () => void;
+  onCatalogReset?: () => void;
 }
 
 const PERMISSION_LABELS: Record<AdminPermission, { label: string; desc: string }> = {
@@ -50,7 +52,12 @@ const PERMISSION_LABELS: Record<AdminPermission, { label: string; desc: string }
 
 type TabKey = 'logs' | 'staff' | 'bot' | 'api';
 
-export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, admin, onClose }) => {
+export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
+  isOpen,
+  admin,
+  onClose,
+  onCatalogReset
+}) => {
   const [activeTab, setActiveTab] = useState<TabKey>('logs');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -76,6 +83,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, admin,
   const [guildId, setGuildId] = useState('');
   const [savingBot, setSavingBot] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
+  const [resettingCatalog, setResettingCatalog] = useState(false);
 
   const isOwner = admin?.role === 'owner';
   const hasPerm = (p: AdminPermission) => isOwner || Boolean(admin?.permissions.includes(p));
@@ -213,6 +221,31 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, admin,
       setErrorMsg(e.message);
     } finally {
       setSyncingCatalog(false);
+    }
+  };
+
+  const handleCatalogReset = async () => {
+    if (
+      !confirm(
+        'WARNING: This will permanently delete ALL cosmetics, their ZIP/thumbnail files, and all Discord catalog posts, and reset numbering back to #100. Continue?'
+      )
+    ) {
+      return;
+    }
+    const typed = prompt('Type RESET to confirm clearing the entire catalogue:');
+    if (typed !== 'RESET') return;
+
+    setResettingCatalog(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await resetCatalogue();
+      setSuccessMsg(`Cleared ${res.clearedCount} cosmetic(s), deleted Discord catalog posts, and reset numbering to #100.`);
+      onCatalogReset?.();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    } finally {
+      setResettingCatalog(false);
     }
   };
 
@@ -488,6 +521,41 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, admin,
                   </div>
                 )}
               </form>
+
+              {isOwner && (
+                <div
+                  style={{
+                    marginTop: '1.5rem',
+                    padding: '1rem',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '1rem',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#fca5a5', fontSize: '0.9rem' }}>
+                      Danger Zone — Complete Catalogue Clear &amp; Reset
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: '#9ba3be', marginTop: '0.2rem' }}>
+                      Deletes all cosmetics, ZIP/thumbnail files, and Discord catalog posts, and resets numbering to #100.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-danger-outline"
+                    onClick={handleCatalogReset}
+                    disabled={resettingCatalog}
+                  >
+                    <Trash2 size={14} />
+                    <span>{resettingCatalog ? 'Clearing...' : 'Clear All & Reset (#100)'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

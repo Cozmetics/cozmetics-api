@@ -1209,4 +1209,46 @@ export function registerAdminRoutes(
       return { success: true, syncedCount };
     }
   );
+
+  // 15. Owner-only Complete Catalogue Clear & Reset (starts numbering from #100 again)
+  fastify.post(
+    '/api/admin/catalog-reset',
+    { preHandler: [requireAdmin, requireOwner()] },
+    async (request) => {
+      const allItems = repo.getAllCosmetics();
+
+      for (const item of allItems) {
+        if (item.discord_message_id) {
+          await discordBot?.deleteCosmeticFromCatalog(item.discord_message_id);
+        }
+        const pkgPath = path.join(config.packagesDir, item.package_filename);
+        const thumbPath = path.join(config.thumbnailsDir, item.thumbnail_filename);
+        fs.rmSync(pkgPath, { force: true });
+        fs.rmSync(thumbPath, { force: true });
+      }
+
+      repo.resetCatalogue();
+
+      repo.addAuditLog({
+        action: 'CATALOG_RESET',
+        actorId: request.admin!.discordId || request.admin!.id,
+        actorName: request.admin!.username,
+        target: 'All Cosmetics',
+        details: `Cleared ${allItems.length} cosmetic(s) and reset numbering to #100`
+      });
+
+      await discordBot?.logAdminAction(
+        'Catalogue Cleared & Reset',
+        `**${request.admin!.username}** cleared all **${allItems.length}** cosmetic(s), deleted their Discord catalog posts, and reset numbering to **#100**.`,
+        request.admin!.username,
+        0xef4444
+      );
+
+      return {
+        success: true,
+        clearedCount: allItems.length,
+        revision: repo.getRevision()
+      };
+    }
+  );
 }
