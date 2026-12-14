@@ -728,8 +728,7 @@ export class CozmeticsDiscordBot {
       .setTitle(`#${num} — ${item.name}`)
       .setColor(0x6366f1)
       .setDescription(lines.join('\n'))
-      .setFooter({ text: `Author: ${item.author || 'Cozmetics Official'} • #${num}` })
-      .setTimestamp(item.updated_at || Date.now());
+      .setFooter({ text: `Author: ${item.author || 'Cozmetics Official'}` });
 
     if (attachmentUrl) {
       embed.setImage(attachmentUrl);
