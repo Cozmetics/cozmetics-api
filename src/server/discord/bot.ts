@@ -12,8 +12,15 @@ import {
   ChannelType,
   ChatInputCommandInteraction,
   ChannelSelectMenuInteraction,
+  ButtonInteraction,
+  ModalSubmitInteraction,
   ActionRowBuilder,
   ChannelSelectMenuBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   TextChannel,
   PermissionFlagsBits
 } from 'discord.js';
@@ -66,6 +73,10 @@ export class CozmeticsDiscordBot {
           await this.handleCommand(interaction);
         } else if (interaction.isChannelSelectMenu()) {
           await this.handleChannelSelect(interaction);
+        } else if (interaction.isButton()) {
+          await this.handleButton(interaction);
+        } else if (interaction.isModalSubmit()) {
+          await this.handleModalSubmit(interaction);
         }
       } catch (err: any) {
         console.error('[Discord] Interaction error:', err);
@@ -335,6 +346,15 @@ export class CozmeticsDiscordBot {
     }
   }
 
+  private describeChannel(channelId: string | null): string {
+    if (!channelId) return '*Not set*';
+    const ch = this.client?.channels.cache.get(channelId);
+    if (ch && 'parent' in ch && ch.parent) {
+      return `<#${channelId}> (Category: **${ch.parent.name}** • \`${channelId}\`)`;
+    }
+    return `<#${channelId}> (\`${channelId}\`)`;
+  }
+
   private buildSetupPanelPayload(statusNote?: string) {
     const logId = this.repo.getSetting('log_channel_id');
     const catId = this.repo.getSetting('catalog_channel_id');
@@ -345,43 +365,51 @@ export class CozmeticsDiscordBot {
       .setColor(0x6366f1)
       .setDescription(
         (statusNote ? `${statusNote}\n\n` : '') +
-          'Select any channel dropdown below to update **just that channel**.\n\n' +
-          `• **Log Channel:** ${logId ? `<#${logId}>` : '*Not set*'}\n` +
-          `• **Catalog Showcase:** ${catId ? `<#${catId}>` : '*Not set*'}\n` +
-          `• **Commands Channel:** ${cmdId ? `<#${cmdId}>` : '*Not set*'}`
+          'Select any channel dropdown below to update **just that channel**.\n' +
+          'If two channels share the same name, use **Set by Channel ID** below.\n\n' +
+          `• **Log Channel:** ${this.describeChannel(logId)}\n` +
+          `• **Catalog Showcase:** ${this.describeChannel(catId)}\n` +
+          `• **Commands Channel:** ${this.describeChannel(cmdId)}`
       )
       .setFooter({ text: 'Only you can see this setup panel.' });
 
-    const row1 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
-      new ChannelSelectMenuBuilder()
-        .setCustomId('setup_select:log_channel_id')
-        .setPlaceholder('Select Log Channel...')
-        .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-        .setMinValues(1)
-        .setMaxValues(1)
-    );
+    const logSelect = new ChannelSelectMenuBuilder()
+      .setCustomId('setup_select:log_channel_id')
+      .setPlaceholder('Select Log Channel...')
+      .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+      .setMinValues(1)
+      .setMaxValues(1);
+    if (logId) logSelect.setDefaultChannels(logId);
 
-    const row2 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
-      new ChannelSelectMenuBuilder()
-        .setCustomId('setup_select:catalog_channel_id')
-        .setPlaceholder('Select Catalog Showcase Channel...')
-        .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-        .setMinValues(1)
-        .setMaxValues(1)
-    );
+    const catSelect = new ChannelSelectMenuBuilder()
+      .setCustomId('setup_select:catalog_channel_id')
+      .setPlaceholder('Select Catalog Showcase Channel...')
+      .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+      .setMinValues(1)
+      .setMaxValues(1);
+    if (catId) catSelect.setDefaultChannels(catId);
 
-    const row3 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
-      new ChannelSelectMenuBuilder()
-        .setCustomId('setup_select:commands_channel_id')
-        .setPlaceholder('Select Commands Channel...')
-        .setChannelTypes(ChannelType.GuildText)
-        .setMinValues(1)
-        .setMaxValues(1)
+    const cmdSelect = new ChannelSelectMenuBuilder()
+      .setCustomId('setup_select:commands_channel_id')
+      .setPlaceholder('Select Commands Channel...')
+      .setChannelTypes(ChannelType.GuildText)
+      .setMinValues(1)
+      .setMaxValues(1);
+    if (cmdId) cmdSelect.setDefaultChannels(cmdId);
+
+    const row1 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(logSelect);
+    const row2 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(catSelect);
+    const row3 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(cmdSelect);
+    const row4 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId('setup_modal_open')
+        .setLabel('Set by Channel ID')
+        .setStyle(ButtonStyle.Secondary)
     );
 
     return {
       embeds: [embed],
-      components: [row1, row2, row3]
+      components: [row1, row2, row3, row4]
     };
   }
 
@@ -442,6 +470,90 @@ export class CozmeticsDiscordBot {
     await interaction.update(
       this.buildSetupPanelPayload(`Updated **${labelMap[settingKey]}** to <#${channelId}>.`)
     );
+  }
+
+  private async handleButton(interaction: ButtonInteraction): Promise<void> {
+    if (interaction.customId !== 'setup_modal_open') return;
+    if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
+      await interaction.reply({
+        content: 'You do not have permission to configure bot channels.',
+        ephemeral: true
+      });
+      return;
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId('setup_modal_submit')
+      .setTitle('Set Channels by ID');
+
+    const logInput = new TextInputBuilder()
+      .setCustomId('log_channel_id')
+      .setLabel('Log Channel ID (leave blank to keep current)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setValue(this.repo.getSetting('log_channel_id') || '');
+
+    const catInput = new TextInputBuilder()
+      .setCustomId('catalog_channel_id')
+      .setLabel('Catalog Showcase Channel ID')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setValue(this.repo.getSetting('catalog_channel_id') || '');
+
+    const cmdInput = new TextInputBuilder()
+      .setCustomId('commands_channel_id')
+      .setLabel('Commands Channel ID')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setValue(this.repo.getSetting('commands_channel_id') || '');
+
+    modal.addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(logInput),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(catInput),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(cmdInput)
+    );
+
+    await interaction.showModal(modal);
+  }
+
+  private async handleModalSubmit(interaction: ModalSubmitInteraction): Promise<void> {
+    if (interaction.customId !== 'setup_modal_submit') return;
+    if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
+      await interaction.reply({
+        content: 'You do not have permission to configure bot channels.',
+        ephemeral: true
+      });
+      return;
+    }
+
+    const keys = ['log_channel_id', 'catalog_channel_id', 'commands_channel_id'] as const;
+    const updated: string[] = [];
+    for (const key of keys) {
+      const val = interaction.fields.getTextInputValue(key).trim();
+      if (val && /^\d{15,22}$/.test(val)) {
+        this.repo.setSetting(key, val);
+        updated.push(`${key}=${val}`);
+      }
+    }
+
+    if (interaction.guildId) {
+      this.repo.setSetting('discord_guild_id', interaction.guildId);
+    }
+
+    if (updated.length > 0) {
+      this.repo.addAuditLog({
+        action: 'BOT_SETTINGS',
+        actorId: interaction.user.id,
+        actorName: interaction.user.username,
+        target: 'Discord Channels',
+        details: `Updated via /setup ID modal: ${updated.join(', ')}`
+      });
+    }
+
+    await interaction.reply({
+      ...this.buildSetupPanelPayload('Channel IDs updated!'),
+      ephemeral: true
+    });
   }
 
   private async handleCatalogCommand(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -513,16 +625,19 @@ export class CozmeticsDiscordBot {
       return;
     }
 
-    const lines = items.slice(0, 30).map((i) => {
+    const lines = items.slice(0, 20).map((i) => {
       const num = i.cosmetic_number ?? '---';
-      return `\`#${num}\` **${i.name}** — \`${i.category}\` • \`${i.id}\``;
+      return (
+        `**\`#${num}\` ${i.name}**\n` +
+        `Category: \`${i.category}\` • Slot: \`${i.slot}\` • ID: \`${i.id}\``
+      );
     });
 
     const embed = new EmbedBuilder()
       .setTitle(category ? `Cozmetics — ${category}` : 'Published Cozmetics')
-      .setDescription(lines.join('\n') + (items.length > 30 ? `\n\n...and ${items.length - 30} more` : ''))
+      .setDescription(lines.join('\n\n') + (items.length > 20 ? `\n\n...and ${items.length - 20} more` : ''))
       .setColor(0x6366f1)
-      .setFooter({ text: 'Use /cosmetic <number or name> for full details' });
+      .setFooter({ text: 'Use /cosmetic <number or name> to view full preview' });
 
     await interaction.reply({ embeds: [embed] });
   }
@@ -597,27 +712,22 @@ export class CozmeticsDiscordBot {
     const num = item.cosmetic_number ?? '---';
     const { files, attachmentUrl } = await this.buildThumbnailAttachment(item);
 
-    const summaryLines: string[] = [];
+    const lines: string[] = [];
     if (item.description && item.description.trim()) {
-      summaryLines.push(item.description.trim(), '');
+      lines.push(item.description.trim(), '');
     }
-    summaryLines.push(
-      `**Category:** \`${item.category}\`  •  **Slot:** \`${item.slot}\`  •  **Version:** \`v${item.version}\``,
-      `**Transform:** Scale \`${item.scale}x\`  •  Y \`${item.translate_y}\``
+    lines.push(
+      `**Category:** \`${item.category}\``,
+      `**Slot:** \`${item.slot}\``,
+      `**Version:** \`v${item.version}\``,
+      `**Cosmetic ID:** \`${item.id}\``,
+      `**Animation:** ${item.is_animated ? 'Yes' : 'No'}`
     );
 
     const embed = new EmbedBuilder()
       .setTitle(`#${num} — ${item.name}`)
       .setColor(0x6366f1)
-      .setDescription(summaryLines.join('\n'))
-      .addFields(
-        { name: 'Cosmetic ID', value: `\`${item.id}\``, inline: true },
-        {
-          name: 'Animation',
-          value: item.is_animated ? `\`${item.idle_animation || 'auto'}\`` : 'None',
-          inline: true
-        }
-      )
+      .setDescription(lines.join('\n'))
       .setFooter({ text: `Author: ${item.author || 'Cozmetics Official'} • #${num}` })
       .setTimestamp(item.updated_at || Date.now());
 
