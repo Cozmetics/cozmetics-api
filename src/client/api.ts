@@ -164,6 +164,29 @@ export async function unpublishPackage(id: string): Promise<void> {
   }
 }
 
+export async function updateCosmetic(
+  id: string,
+  payload: {
+    name?: string;
+    category?: string;
+    slot?: string;
+    description?: string;
+    author?: string;
+    transform?: { translate_y?: number; scale?: number; static_lighting?: boolean };
+  }
+): Promise<CosmeticItem> {
+  const res = await fetch(`/api/admin/packages/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || 'Failed to update cosmetic');
+  }
+  return data.item;
+}
+
 export async function deletePackage(id: string): Promise<void> {
   const res = await fetch(`/api/admin/packages/${encodeURIComponent(id)}`, {
     method: 'DELETE'

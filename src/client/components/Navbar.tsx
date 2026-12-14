@@ -19,7 +19,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenLogin,
   onLogout
 }) => {
-  const canUpload = admin?.role === 'owner' || admin?.permissions.includes('upload_cosmetics');
+  const canUpload = !admin?.permissions || admin?.role === 'owner' || admin?.permissions?.includes('upload_cosmetics');
 
   return (
     <nav className="navbar">

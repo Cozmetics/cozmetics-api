@@ -1,6 +1,6 @@
 import React from 'react';
 import { CosmeticItem } from '../types.js';
-import { Eye, EyeOff, FileCode, Trash2, Download } from 'lucide-react';
+import { Eye, EyeOff, FileCode, Trash2, Download, Pencil } from 'lucide-react';
 
 interface CosmeticCardProps {
   item: CosmeticItem;
@@ -8,6 +8,7 @@ interface CosmeticCardProps {
   onPublish: (id: string) => void;
   onUnpublish: (id: string) => void;
   onDelete: (id: string) => void;
+  onEdit: (item: CosmeticItem) => void;
   onViewManifest: (item: CosmeticItem) => void;
 }
 
@@ -17,6 +18,7 @@ export const CosmeticCard: React.FC<CosmeticCardProps> = ({
   onPublish,
   onUnpublish,
   onDelete,
+  onEdit,
   onViewManifest
 }) => {
   const thumbUrl = `/api/thumbnails/${encodeURIComponent(item.thumbnail_filename)}`;
@@ -106,6 +108,14 @@ export const CosmeticCard: React.FC<CosmeticCardProps> = ({
 
           {isAdmin && (
             <div className="card-actions-group">
+              <button
+                className="btn-secondary action-btn-sm"
+                onClick={() => onEdit(item)}
+                title="Edit cosmetic details & transform"
+              >
+                <Pencil size={13} />
+                <span>Edit</span>
+              </button>
               {item.status === 'published' ? (
                 <button
                   className="btn-secondary action-btn-sm"

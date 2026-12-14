@@ -5,6 +5,7 @@ import { UploadModal } from './components/UploadModal.js';
 import { LoginModal } from './components/LoginModal.js';
 import { ManifestModal } from './components/ManifestModal.js';
 import { AdminPanelModal } from './components/AdminPanelModal.js';
+import { EditCosmeticModal } from './components/EditCosmeticModal.js';
 import {
   checkAuth,
   logout,
@@ -34,6 +35,7 @@ export const App: React.FC = () => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [manifestItem, setManifestItem] = useState<CosmeticItem | null>(null);
+  const [editItem, setEditItem] = useState<CosmeticItem | null>(null);
 
   const refreshData = async () => {
     setLoading(true);
@@ -247,6 +249,7 @@ export const App: React.FC = () => {
                 onPublish={handlePublish}
                 onUnpublish={handleUnpublish}
                 onDelete={handleDelete}
+                onEdit={(it) => setEditItem(it)}
                 onViewManifest={(it) => setManifestItem(it)}
               />
             ))}
@@ -276,6 +279,12 @@ export const App: React.FC = () => {
       <ManifestModal
         item={manifestItem}
         onClose={() => setManifestItem(null)}
+      />
+
+      <EditCosmeticModal
+        item={editItem}
+        onClose={() => setEditItem(null)}
+        onSuccess={() => refreshData()}
       />
     </div>
   );

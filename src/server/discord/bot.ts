@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import {
   Client,
   GatewayIntentBits,
@@ -10,6 +11,9 @@ import {
   AttachmentBuilder,
   ChannelType,
   ChatInputCommandInteraction,
+  ChannelSelectMenuInteraction,
+  ActionRowBuilder,
+  ChannelSelectMenuBuilder,
   TextChannel,
   PermissionFlagsBits
 } from 'discord.js';
@@ -57,16 +61,21 @@ export class CozmeticsDiscordBot {
     });
 
     client.on('interactionCreate', async (interaction) => {
-      if (!interaction.isChatInputCommand()) return;
       try {
-        await this.handleCommand(interaction);
+        if (interaction.isChatInputCommand()) {
+          await this.handleCommand(interaction);
+        } else if (interaction.isChannelSelectMenu()) {
+          await this.handleChannelSelect(interaction);
+        }
       } catch (err: any) {
-        console.error('[Discord] Command error:', err);
+        console.error('[Discord] Interaction error:', err);
         const msg = `An error occurred: ${err?.message || 'Unknown error'}`;
-        if (interaction.replied || interaction.deferred) {
-          await interaction.followUp({ content: msg, ephemeral: true }).catch(() => {});
-        } else {
-          await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+        if (interaction.isRepliable()) {
+          if (interaction.replied || interaction.deferred) {
+            await interaction.followUp({ content: msg, ephemeral: true }).catch(() => {});
+          } else {
+            await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+          }
         }
       }
     });
@@ -120,44 +129,8 @@ export class CozmeticsDiscordBot {
 
       new SlashCommandBuilder()
         .setName('setup')
-        .setDescription('Configure Discord channels for Cozmetics')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-        .addSubcommand((sub) =>
-          sub
-            .setName('logs')
-            .setDescription('Set the channel for cosmetic & admin activity logs')
-            .addChannelOption((opt) =>
-              opt
-                .setName('channel')
-                .setDescription('Log text channel')
-                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                .setRequired(true)
-            )
-        )
-        .addSubcommand((sub) =>
-          sub
-            .setName('catalog')
-            .setDescription('Set the channel where published cosmetics are showcased')
-            .addChannelOption((opt) =>
-              opt
-                .setName('channel')
-                .setDescription('Catalog text channel')
-                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                .setRequired(true)
-            )
-        )
-        .addSubcommand((sub) =>
-          sub
-            .setName('commands')
-            .setDescription('Set the channel where players can run cosmetic info commands')
-            .addChannelOption((opt) =>
-              opt
-                .setName('channel')
-                .setDescription('Commands text channel')
-                .addChannelTypes(ChannelType.GuildText)
-                .setRequired(true)
-            )
-        ),
+        .setDescription('Open interactive channel setup panel (only visible to you)')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
       new SlashCommandBuilder()
         .setName('catalog')
@@ -362,6 +335,56 @@ export class CozmeticsDiscordBot {
     }
   }
 
+  private buildSetupPanelPayload(statusNote?: string) {
+    const logId = this.repo.getSetting('log_channel_id');
+    const catId = this.repo.getSetting('catalog_channel_id');
+    const cmdId = this.repo.getSetting('commands_channel_id');
+
+    const embed = new EmbedBuilder()
+      .setTitle('Cozmetics Channel Setup')
+      .setColor(0x6366f1)
+      .setDescription(
+        (statusNote ? `${statusNote}\n\n` : '') +
+          'Select any channel dropdown below to update **just that channel**.\n\n' +
+          `• **Log Channel:** ${logId ? `<#${logId}>` : '*Not set*'}\n` +
+          `• **Catalog Showcase:** ${catId ? `<#${catId}>` : '*Not set*'}\n` +
+          `• **Commands Channel:** ${cmdId ? `<#${cmdId}>` : '*Not set*'}`
+      )
+      .setFooter({ text: 'Only you can see this setup panel.' });
+
+    const row1 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
+      new ChannelSelectMenuBuilder()
+        .setCustomId('setup_select:log_channel_id')
+        .setPlaceholder('Select Log Channel...')
+        .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setMinValues(1)
+        .setMaxValues(1)
+    );
+
+    const row2 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
+      new ChannelSelectMenuBuilder()
+        .setCustomId('setup_select:catalog_channel_id')
+        .setPlaceholder('Select Catalog Showcase Channel...')
+        .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setMinValues(1)
+        .setMaxValues(1)
+    );
+
+    const row3 = new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
+      new ChannelSelectMenuBuilder()
+        .setCustomId('setup_select:commands_channel_id')
+        .setPlaceholder('Select Commands Channel...')
+        .setChannelTypes(ChannelType.GuildText)
+        .setMinValues(1)
+        .setMaxValues(1)
+    );
+
+    return {
+      embeds: [embed],
+      components: [row1, row2, row3]
+    };
+  }
+
   private async handleSetupCommand(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
       await interaction.reply({
@@ -371,33 +394,54 @@ export class CozmeticsDiscordBot {
       return;
     }
 
-    const sub = interaction.options.getSubcommand();
-    const channel = interaction.options.getChannel('channel', true);
-
     if (interaction.guildId) {
       this.repo.setSetting('discord_guild_id', interaction.guildId);
     }
 
-    const keyMap: Record<string, string> = {
-      logs: 'log_channel_id',
-      catalog: 'catalog_channel_id',
-      commands: 'commands_channel_id'
+    await interaction.reply({
+      ...this.buildSetupPanelPayload(),
+      ephemeral: true
+    });
+  }
+
+  private async handleChannelSelect(interaction: ChannelSelectMenuInteraction): Promise<void> {
+    if (!interaction.customId.startsWith('setup_select:')) return;
+
+    if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
+      await interaction.reply({
+        content: 'You do not have permission to configure bot channels.',
+        ephemeral: true
+      });
+      return;
+    }
+
+    const settingKey = interaction.customId.split(':')[1];
+    const allowed = new Set(['log_channel_id', 'catalog_channel_id', 'commands_channel_id']);
+    if (!allowed.has(settingKey)) return;
+
+    const channelId = interaction.values[0];
+    if (interaction.guildId) {
+      this.repo.setSetting('discord_guild_id', interaction.guildId);
+    }
+    this.repo.setSetting(settingKey, channelId);
+
+    const labelMap: Record<string, string> = {
+      log_channel_id: 'Log Channel',
+      catalog_channel_id: 'Catalog Showcase',
+      commands_channel_id: 'Commands Channel'
     };
-    const settingKey = keyMap[sub];
-    this.repo.setSetting(settingKey, channel.id);
 
     this.repo.addAuditLog({
       action: 'BOT_SETTINGS',
       actorId: interaction.user.id,
       actorName: interaction.user.username,
       target: settingKey,
-      details: `Set ${settingKey} to #${channel.name} (${channel.id})`
+      details: `Updated ${settingKey} to <#${channelId}> (${channelId}) via /setup`
     });
 
-    await interaction.reply({
-      content: `Updated **${sub}** channel to <#${channel.id}>.`,
-      ephemeral: true
-    });
+    await interaction.update(
+      this.buildSetupPanelPayload(`Updated **${labelMap[settingKey]}** to <#${channelId}>.`)
+    );
   }
 
   private async handleCatalogCommand(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -447,7 +491,7 @@ export class CozmeticsDiscordBot {
     }
 
     const item = matches[0];
-    const { embed, files } = this.buildCatalogEmbed(item);
+    const { embed, files } = await this.buildCatalogEmbed(item);
     await interaction.reply({ embeds: [embed], files });
   }
 
@@ -507,34 +551,72 @@ export class CozmeticsDiscordBot {
     await interaction.reply({ embeds: [embed] });
   }
 
-  private buildThumbnailAttachment(item: CosmeticRecord): { files: AttachmentBuilder[]; attachmentUrl?: string } {
+  private async buildThumbnailAttachment(item: CosmeticRecord): Promise<{ files: AttachmentBuilder[]; attachmentUrl?: string }> {
     if (!item.thumbnail_filename) return { files: [] };
     const thumbPath = path.join(this.config.thumbnailsDir, path.basename(item.thumbnail_filename));
     if (!fs.existsSync(thumbPath)) return { files: [] };
 
-    const ext = path.extname(item.thumbnail_filename) || '.png';
-    const safeName = `thumb_${item.cosmetic_number ?? 'item'}${ext}`;
+    const ext = (path.extname(item.thumbnail_filename) || '.png').toLowerCase();
+    const safeBase = `thumb_${item.cosmetic_number ?? 'item'}`;
+
+    try {
+      const meta = await sharp(thumbPath).metadata();
+      const width = meta.width || 0;
+      const height = meta.height || 0;
+      const isAnimatedMultiFrame = (meta.pages ?? 1) > 1;
+
+      // Upscale small pixel-art / low-res thumbnails to 512x512 using nearest-neighbor so they render big & crisp in Discord
+      if (!isAnimatedMultiFrame && (width < 512 || height < 512)) {
+        const upscaledBuffer = await sharp(thumbPath)
+          .resize(512, 512, {
+            fit: 'contain',
+            background: { r: 0, g: 0, b: 0, alpha: 0 },
+            kernel: 'nearest'
+          })
+          .png()
+          .toBuffer();
+
+        const filename = `${safeBase}.png`;
+        return {
+          files: [new AttachmentBuilder(upscaledBuffer, { name: filename })],
+          attachmentUrl: `attachment://${filename}`
+        };
+      }
+    } catch {
+      // Fallback to raw file if sharp cannot process it
+    }
+
+    const safeName = `${safeBase}${ext}`;
     return {
       files: [new AttachmentBuilder(thumbPath, { name: safeName })],
       attachmentUrl: `attachment://${safeName}`
     };
   }
 
-  private buildCatalogEmbed(item: CosmeticRecord): { embed: EmbedBuilder; files: AttachmentBuilder[] } {
+  private async buildCatalogEmbed(item: CosmeticRecord): Promise<{ embed: EmbedBuilder; files: AttachmentBuilder[] }> {
     const num = item.cosmetic_number ?? '---';
-    const { files, attachmentUrl } = this.buildThumbnailAttachment(item);
+    const { files, attachmentUrl } = await this.buildThumbnailAttachment(item);
+
+    const summaryLines: string[] = [];
+    if (item.description && item.description.trim()) {
+      summaryLines.push(item.description.trim(), '');
+    }
+    summaryLines.push(
+      `**Category:** \`${item.category}\`  •  **Slot:** \`${item.slot}\`  •  **Version:** \`v${item.version}\``,
+      `**Transform:** Scale \`${item.scale}x\`  •  Y \`${item.translate_y}\``
+    );
 
     const embed = new EmbedBuilder()
       .setTitle(`#${num} — ${item.name}`)
       .setColor(0x6366f1)
-      .setDescription(item.description || 'No description provided.')
+      .setDescription(summaryLines.join('\n'))
       .addFields(
-        { name: 'ID', value: `\`${item.id}\``, inline: true },
-        { name: 'Category', value: item.category, inline: true },
-        { name: 'Slot', value: item.slot, inline: true },
-        { name: 'Version', value: `v${item.version}`, inline: true },
-        { name: 'Animated', value: item.is_animated ? `Yes (${item.idle_animation || 'auto'})` : 'No', inline: true },
-        { name: 'Transform', value: `Scale \`${item.scale}x\` • Y \`${item.translate_y}\``, inline: true }
+        { name: 'Cosmetic ID', value: `\`${item.id}\``, inline: true },
+        {
+          name: 'Animation',
+          value: item.is_animated ? `\`${item.idle_animation || 'auto'}\`` : 'None',
+          inline: true
+        }
       )
       .setFooter({ text: `Author: ${item.author || 'Cozmetics Official'} • #${num}` })
       .setTimestamp(item.updated_at || Date.now());
@@ -583,7 +665,7 @@ export class CozmeticsDiscordBot {
     };
 
     const num = item.cosmetic_number ?? '---';
-    const { files, attachmentUrl } = this.buildThumbnailAttachment(item);
+    const { files, attachmentUrl } = await this.buildThumbnailAttachment(item);
 
     const embed = new EmbedBuilder()
       .setTitle(`${labelMap[action]} — #${num} ${item.name}`)
@@ -631,7 +713,7 @@ export class CozmeticsDiscordBot {
       return;
     }
 
-    const { embed, files } = this.buildCatalogEmbed(item);
+    const { embed, files } = await this.buildCatalogEmbed(item);
 
     if (item.discord_message_id) {
       try {

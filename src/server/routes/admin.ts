@@ -777,6 +777,115 @@ export function registerAdminRoutes(
     }
   );
 
+  // 10b. Edit cosmetic metadata & transform
+  fastify.patch<{
+    Params: { id: string };
+    Body: {
+      name?: string;
+      category?: string;
+      slot?: string;
+      description?: string;
+      author?: string;
+      transform?: { translate_y?: number; scale?: number; static_lighting?: boolean };
+    };
+  }>(
+    '/api/admin/packages/:id',
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
+    async (request, reply) => {
+      const id = request.params.id;
+      const existing = repo.getCosmeticById(id);
+      if (!existing) {
+        return reply.status(404).send({ error: 'Not Found', message: `Cosmetic '${id}' not found` });
+      }
+
+      const body = request.body || {};
+      const nextName = body.name?.trim() || existing.name;
+      const nextCategory = (body.category || existing.category).toUpperCase();
+      const nextSlot = (body.slot || existing.slot).toUpperCase();
+      const nextDesc = body.description !== undefined ? body.description.trim() : existing.description;
+      const nextAuthor = body.author?.trim() || existing.author;
+      const nextTranslateY =
+        typeof body.transform?.translate_y === 'number' ? body.transform.translate_y : existing.translate_y;
+      const nextScale =
+        typeof body.transform?.scale === 'number' ? body.transform.scale : existing.scale;
+      const nextStaticLighting =
+        body.transform?.static_lighting !== undefined
+          ? body.transform.static_lighting
+            ? 1
+            : 0
+          : existing.static_lighting;
+
+      if (!ALLOWED_CATEGORIES.has(nextCategory)) {
+        return reply.status(400).send({ error: 'Bad Request', message: `Invalid category '${nextCategory}'` });
+      }
+      if (!ALLOWED_SLOTS.has(nextSlot)) {
+        return reply.status(400).send({ error: 'Bad Request', message: `Invalid slot '${nextSlot}'` });
+      }
+
+      // If slot or transform changed, update manifest.json inside the ZIP and recompute SHA-256
+      let nextHash = existing.hash;
+      const pkgPath = path.join(config.packagesDir, existing.package_filename);
+      const manifestChanged =
+        nextSlot !== existing.slot ||
+        nextTranslateY !== existing.translate_y ||
+        nextScale !== existing.scale ||
+        nextStaticLighting !== existing.static_lighting;
+
+      if (manifestChanged && fs.existsSync(pkgPath)) {
+        try {
+          const zip = new AdmZip(pkgPath);
+          const manifestEntry = zip.getEntry('manifest.json');
+          if (manifestEntry) {
+            const manifestObj = JSON.parse(manifestEntry.getData().toString('utf8'));
+            manifestObj.slot = nextSlot;
+            manifestObj.transform = {
+              translate_y: nextTranslateY,
+              scale: nextScale,
+              static_lighting: Boolean(nextStaticLighting)
+            };
+            zip.updateFile('manifest.json', Buffer.from(JSON.stringify(manifestObj, null, 2), 'utf8'));
+            zip.writeZip(pkgPath);
+            nextHash = computeSha256(pkgPath);
+          }
+        } catch (err: any) {
+          fastify.log.error(err, 'Failed to update manifest inside ZIP');
+        }
+      }
+
+      const updated = repo.updateCosmeticMetadata(id, {
+        name: nextName,
+        category: nextCategory,
+        slot: nextSlot,
+        description: nextDesc,
+        author: nextAuthor,
+        translate_y: nextTranslateY,
+        scale: nextScale,
+        static_lighting: nextStaticLighting,
+        hash: nextHash
+      });
+
+      if (updated) {
+        repo.addAuditLog({
+          action: 'COSMETIC_UPDATE',
+          actorId: request.admin!.discordId || request.admin!.id,
+          actorName: request.admin!.username,
+          target: `#${updated.cosmetic_number} ${updated.id}`,
+          details: `Updated ${updated.name} (${updated.category} / ${updated.slot}, scale ${updated.scale}x, Y ${updated.translate_y})`
+        });
+        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username);
+        if (updated.status === 'published') {
+          await discordBot?.syncCosmeticToCatalog(updated);
+        }
+      }
+
+      return reply.send({
+        success: true,
+        item: updated,
+        revision: repo.getRevision()
+      });
+    }
+  );
+
   // 11. Delete package completely
   fastify.delete<{ Params: { id: string } }>(
     '/api/admin/packages/:id',

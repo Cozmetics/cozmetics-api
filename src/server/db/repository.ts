@@ -203,6 +203,49 @@ export class Repository {
     this.db.prepare("UPDATE cosmetics SET discord_message_id = ? WHERE id = ?").run(messageId, id);
   }
 
+  updateCosmeticMetadata(
+    id: string,
+    updates: {
+      name: string;
+      category: string;
+      slot: string;
+      description: string;
+      author: string;
+      translate_y: number;
+      scale: number;
+      static_lighting: number;
+      hash?: string;
+    }
+  ): CosmeticRecord | null {
+    const existing = this.getCosmeticById(id);
+    if (!existing) return null;
+
+    const now = Date.now();
+    this.db
+      .prepare(`
+        UPDATE cosmetics
+        SET name = ?, category = ?, slot = ?, description = ?, author = ?,
+            translate_y = ?, scale = ?, static_lighting = ?, hash = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        updates.name,
+        updates.category,
+        updates.slot,
+        updates.description,
+        updates.author,
+        updates.translate_y,
+        updates.scale,
+        updates.static_lighting,
+        updates.hash ?? existing.hash,
+        now,
+        id
+      );
+
+    this.bumpRevision();
+    return this.getCosmeticById(id);
+  }
+
   updateCosmeticStatus(id: string, status: 'published' | 'draft' | 'unpublished'): boolean {
     const stmt = this.db.prepare("UPDATE cosmetics SET status = ?, updated_at = ? WHERE id = ?");
     const result = stmt.run(status, Date.now(), id);
