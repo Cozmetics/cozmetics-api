@@ -1165,18 +1165,39 @@ export function registerAdminRoutes(
       catalog_channel_id?: string;
       commands_channel_id?: string;
       discord_guild_id?: string;
+      sticky_enabled?: string;
+      sticky_title?: string;
+      sticky_description?: string;
+      sticky_button_label?: string;
+      auto_react_enabled?: string;
+      auto_react_emojis?: string;
     };
   }>(
     '/api/admin/settings',
     { preHandler: [requireAdmin, requirePermission('manage_bot_settings')] },
     async (request) => {
-      const allowedKeys = ['log_channel_id', 'catalog_channel_id', 'commands_channel_id', 'discord_guild_id'] as const;
+      const allowedKeys = [
+        'log_channel_id',
+        'catalog_channel_id',
+        'commands_channel_id',
+        'discord_guild_id',
+        'sticky_enabled',
+        'sticky_title',
+        'sticky_description',
+        'sticky_button_label',
+        'auto_react_enabled',
+        'auto_react_emojis'
+      ] as const;
       const updated: string[] = [];
+      let stickyChanged = false;
       for (const key of allowedKeys) {
         const val = request.body?.[key];
         if (typeof val === 'string') {
           repo.setSetting(key, val.trim());
           updated.push(`${key}=${val.trim() || '(cleared)'}`);
+          if (key.startsWith('sticky_') || key === 'catalog_channel_id') {
+            stickyChanged = true;
+          }
         }
       }
 
@@ -1185,9 +1206,13 @@ export function registerAdminRoutes(
           action: 'BOT_SETTINGS',
           actorId: request.admin!.discordId || request.admin!.id,
           actorName: request.admin!.username,
-          target: 'Discord Channels',
+          target: 'Discord Settings',
           details: updated.join(', ')
         });
+      }
+
+      if (stickyChanged) {
+        await discordBot?.refreshStickyMessage();
       }
 
       return {

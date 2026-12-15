@@ -121,6 +121,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [catalogChannelId, setCatalogChannelId] = useState('');
   const [commandsChannelId, setCommandsChannelId] = useState('');
   const [guildId, setGuildId] = useState('');
+  const [stickyEnabled, setStickyEnabled] = useState(true);
+  const [stickyTitle, setStickyTitle] = useState('Browse the Cozmetics Catalogue');
+  const [stickyDesc, setStickyDesc] = useState(
+    'Want to search, filter, and check out all cosmetics in one place? Visit our live catalogue website!'
+  );
+  const [stickyButtonLabel, setStickyButtonLabel] = useState('Open Catalogue Website');
+  const [autoReactEnabled, setAutoReactEnabled] = useState(false);
+  const [autoReactEmojis, setAutoReactEmojis] = useState('❤️,🔥');
   const [savingBot, setSavingBot] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [resettingCatalog, setResettingCatalog] = useState(false);
@@ -163,6 +171,15 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setCatalogChannelId(data.settings.catalog_channel_id || '');
       setCommandsChannelId(data.settings.commands_channel_id || '');
       setGuildId(data.settings.discord_guild_id || '');
+      setStickyEnabled(data.settings.sticky_enabled === undefined ? true : data.settings.sticky_enabled === 'true');
+      setStickyTitle(data.settings.sticky_title || 'Browse the Cozmetics Catalogue');
+      setStickyDesc(
+        data.settings.sticky_description ||
+          'Want to search, filter, and check out all cosmetics in one place? Visit our live catalogue website!'
+      );
+      setStickyButtonLabel(data.settings.sticky_button_label || 'Open Catalogue Website');
+      setAutoReactEnabled(data.settings.auto_react_enabled === 'true');
+      setAutoReactEmojis(data.settings.auto_react_emojis || '❤️,🔥');
     } catch (e: any) {
       setErrorMsg(e.message);
     }
@@ -249,9 +266,15 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         log_channel_id: logChannelId,
         catalog_channel_id: catalogChannelId,
         commands_channel_id: commandsChannelId,
-        discord_guild_id: guildId
+        discord_guild_id: guildId,
+        sticky_enabled: String(stickyEnabled),
+        sticky_title: stickyTitle,
+        sticky_description: stickyDesc,
+        sticky_button_label: stickyButtonLabel,
+        auto_react_enabled: String(autoReactEnabled),
+        auto_react_emojis: autoReactEmojis
       });
-      setSuccessMsg('Discord bot channel settings saved.');
+      setSuccessMsg('Discord bot settings saved.');
       await loadBotSettings();
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -567,10 +590,89 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   />
                 </div>
 
+                <div className="form-group full-width" style={{ marginTop: '0.25rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={stickyEnabled}
+                      onChange={(e) => setStickyEnabled(e.target.checked)}
+                      disabled={!hasPerm('manage_bot_settings')}
+                      style={{ width: '17px', height: '17px', accentColor: '#6366f1' }}
+                    />
+                    <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>
+                      Sticky Footer Message in Catalog Channel (always stays at bottom)
+                    </span>
+                  </label>
+                </div>
+
+                {stickyEnabled && (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">Sticky Title</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={stickyTitle}
+                        onChange={(e) => setStickyTitle(e.target.value)}
+                        disabled={!hasPerm('manage_bot_settings')}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Website Button Label</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={stickyButtonLabel}
+                        onChange={(e) => setStickyButtonLabel(e.target.value)}
+                        disabled={!hasPerm('manage_bot_settings')}
+                      />
+                    </div>
+                    <div className="form-group full-width">
+                      <label className="form-label">Sticky Message Text</label>
+                      <textarea
+                        className="form-control"
+                        rows={2}
+                        value={stickyDesc}
+                        onChange={(e) => setStickyDesc(e.target.value)}
+                        disabled={!hasPerm('manage_bot_settings')}
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="form-group">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', marginTop: '0.25rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={autoReactEnabled}
+                      onChange={(e) => setAutoReactEnabled(e.target.checked)}
+                      disabled={!hasPerm('manage_bot_settings')}
+                      style={{ width: '17px', height: '17px', accentColor: '#6366f1' }}
+                    />
+                    <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>
+                      Auto-React on New Catalog Posts
+                    </span>
+                  </label>
+                </div>
+
+                {autoReactEnabled && (
+                  <div className="form-group">
+                    <label className="form-label">Auto-React Emojis (comma-separated)</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="❤️,🔥"
+                      value={autoReactEmojis}
+                      onChange={(e) => setAutoReactEmojis(e.target.value)}
+                      disabled={!hasPerm('manage_bot_settings')}
+                    />
+                  </div>
+                )}
+
                 {hasPerm('manage_bot_settings') && (
                   <div className="form-group full-width" style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button type="submit" className="btn-primary" disabled={savingBot}>
-                      {savingBot ? 'Saving...' : 'Save Channel Settings'}
+                      {savingBot ? 'Saving...' : 'Save Bot Settings'}
                     </button>
                   </div>
                 )}

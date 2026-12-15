@@ -12,16 +12,19 @@ import {
   ChannelType,
   ChatInputCommandInteraction,
   ChannelSelectMenuInteraction,
+  StringSelectMenuInteraction,
   ButtonInteraction,
   ModalSubmitInteraction,
   ActionRowBuilder,
   ChannelSelectMenuBuilder,
+  StringSelectMenuBuilder,
   ButtonBuilder,
   ButtonStyle,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
   TextChannel,
+  Message,
   PermissionFlagsBits
 } from 'discord.js';
 import { AppConfig } from '../config.js';
@@ -73,6 +76,8 @@ export class CozmeticsDiscordBot {
           await this.handleCommand(interaction);
         } else if (interaction.isChannelSelectMenu()) {
           await this.handleChannelSelect(interaction);
+        } else if (interaction.isStringSelectMenu()) {
+          await this.handleStringSelect(interaction);
         } else if (interaction.isButton()) {
           await this.handleButton(interaction);
         } else if (interaction.isModalSubmit()) {
@@ -356,21 +361,50 @@ export class CozmeticsDiscordBot {
     return `<#${channelId}> (\`${channelId}\`)`;
   }
 
+  private isStickyEnabled(): boolean {
+    const val = this.repo.getSetting('sticky_enabled');
+    return val === null ? true : val === 'true';
+  }
+
+  private getStickyConfig() {
+    return {
+      enabled: this.isStickyEnabled(),
+      title: this.repo.getSetting('sticky_title') || 'Browse the Cozmetics Catalogue',
+      description:
+        this.repo.getSetting('sticky_description') ||
+        'Want to search, filter, and check out all cosmetics in one place? Visit our live catalogue website!',
+      buttonLabel: this.repo.getSetting('sticky_button_label') || 'Open Catalogue Website'
+    };
+  }
+
+  private getAutoReactConfig() {
+    const enabled = this.repo.getSetting('auto_react_enabled') === 'true';
+    const raw = this.repo.getSetting('auto_react_emojis') || '❤️,🔥';
+    const emojis = raw
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return { enabled, raw, emojis };
+  }
+
   private buildSetupPanelPayload(statusNote?: string) {
     const logId = this.repo.getSetting('log_channel_id');
     const catId = this.repo.getSetting('catalog_channel_id');
     const cmdId = this.repo.getSetting('commands_channel_id');
+    const sticky = this.getStickyConfig();
+    const react = this.getAutoReactConfig();
 
     const embed = new EmbedBuilder()
-      .setTitle('Cozmetics Channel Setup')
+      .setTitle('Cozmetics Bot & Channel Setup')
       .setColor(0x6366f1)
       .setDescription(
         (statusNote ? `${statusNote}\n\n` : '') +
-          'Select any channel dropdown below to update **just that channel**.\n' +
-          'If two channels share the same name, use **Set by Channel ID** below.\n\n' +
+          'Select any channel dropdown below to update **just that channel**, or use the buttons for advanced settings.\n\n' +
           `• **Log Channel:** ${this.describeChannel(logId)}\n` +
           `• **Catalog Showcase:** ${this.describeChannel(catId)}\n` +
-          `• **Commands Channel:** ${this.describeChannel(cmdId)}`
+          `• **Commands Channel:** ${this.describeChannel(cmdId)}\n\n` +
+          `• **Sticky Footer Message:** ${sticky.enabled ? `\`ON\` — *${sticky.title}*` : '`OFF`'}\n` +
+          `• **Auto-React on Catalog:** ${react.enabled ? `\`ON\` — ${react.emojis.join(' ')}` : '`OFF`'}`
       )
       .setFooter({ text: 'Only you can see this setup panel.' });
 
@@ -404,8 +438,24 @@ export class CozmeticsDiscordBot {
     const row4 = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
         .setCustomId('setup_modal_open')
-        .setLabel('Set by Channel ID')
-        .setStyle(ButtonStyle.Secondary)
+        .setLabel('Set by ID')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('setup_sticky_open')
+        .setLabel('Sticky Message')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('setup_react_open')
+        .setLabel('Auto-React')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('setup_test_channels')
+        .setLabel('Test Channels')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId('setup_clear_open')
+        .setLabel('Clear Channel')
+        .setStyle(ButtonStyle.Danger)
     );
 
     return {
@@ -473,8 +523,41 @@ export class CozmeticsDiscordBot {
     );
   }
 
+  private async handleStringSelect(interaction: StringSelectMenuInteraction): Promise<void> {
+    if (interaction.customId !== 'setup_clear_select') return;
+    if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
+      await interaction.reply({ content: 'You do not have permission to configure bot channels.', ephemeral: true });
+      return;
+    }
+
+    const settingKey = interaction.values[0];
+    const allowed = new Set(['log_channel_id', 'catalog_channel_id', 'commands_channel_id']);
+    if (!allowed.has(settingKey)) return;
+
+    this.repo.setSetting(settingKey, '');
+    const labelMap: Record<string, string> = {
+      log_channel_id: 'Log Channel',
+      catalog_channel_id: 'Catalog Showcase',
+      commands_channel_id: 'Commands Channel'
+    };
+
+    this.repo.addAuditLog({
+      action: 'BOT_SETTINGS',
+      actorId: interaction.user.id,
+      actorName: interaction.user.username,
+      target: settingKey,
+      details: `Cleared ${settingKey} via /setup`
+    });
+
+    await interaction.update({
+      content: `Cleared **${labelMap[settingKey]}**. Run \`/setup\` anytime to reconfigure.`,
+      embeds: [],
+      components: []
+    });
+  }
+
   private async handleButton(interaction: ButtonInteraction): Promise<void> {
-    if (interaction.customId !== 'setup_modal_open') return;
+    if (!interaction.customId.startsWith('setup_')) return;
     if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
       await interaction.reply({
         content: 'You do not have permission to configure bot channels.',
@@ -483,42 +566,131 @@ export class CozmeticsDiscordBot {
       return;
     }
 
-    const modal = new ModalBuilder()
-      .setCustomId('setup_modal_submit')
-      .setTitle('Set Channels by ID');
+    if (interaction.customId === 'setup_modal_open') {
+      const modal = new ModalBuilder().setCustomId('setup_modal_submit').setTitle('Set Channels by ID');
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('log_channel_id')
+            .setLabel('Log Channel ID (leave blank to keep current)')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(false)
+            .setValue(this.repo.getSetting('log_channel_id') || '')
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('catalog_channel_id')
+            .setLabel('Catalog Showcase Channel ID')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(false)
+            .setValue(this.repo.getSetting('catalog_channel_id') || '')
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('commands_channel_id')
+            .setLabel('Commands Channel ID')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(false)
+            .setValue(this.repo.getSetting('commands_channel_id') || '')
+        )
+      );
+      await interaction.showModal(modal);
+      return;
+    }
 
-    const logInput = new TextInputBuilder()
-      .setCustomId('log_channel_id')
-      .setLabel('Log Channel ID (leave blank to keep current)')
-      .setStyle(TextInputStyle.Short)
-      .setRequired(false)
-      .setValue(this.repo.getSetting('log_channel_id') || '');
+    if (interaction.customId === 'setup_sticky_open') {
+      const sticky = this.getStickyConfig();
+      const modal = new ModalBuilder().setCustomId('setup_sticky_submit').setTitle('Configure Sticky Footer Message');
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('sticky_enabled')
+            .setLabel('Enabled? (type "on" or "off")')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+            .setValue(sticky.enabled ? 'on' : 'off')
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('sticky_title')
+            .setLabel('Sticky Title')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+            .setValue(sticky.title)
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('sticky_description')
+            .setLabel('Sticky Message Text')
+            .setStyle(TextInputStyle.Paragraph)
+            .setRequired(true)
+            .setValue(sticky.description)
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('sticky_button_label')
+            .setLabel('Website Button Label')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+            .setValue(sticky.buttonLabel)
+        )
+      );
+      await interaction.showModal(modal);
+      return;
+    }
 
-    const catInput = new TextInputBuilder()
-      .setCustomId('catalog_channel_id')
-      .setLabel('Catalog Showcase Channel ID')
-      .setStyle(TextInputStyle.Short)
-      .setRequired(false)
-      .setValue(this.repo.getSetting('catalog_channel_id') || '');
+    if (interaction.customId === 'setup_react_open') {
+      const react = this.getAutoReactConfig();
+      const modal = new ModalBuilder().setCustomId('setup_react_submit').setTitle('Configure Auto-React on Catalog');
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('auto_react_enabled')
+            .setLabel('Enabled? (type "on" or "off")')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+            .setValue(react.enabled ? 'on' : 'off')
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('auto_react_emojis')
+            .setLabel('Emojis (comma-separated, e.g. ❤️,🔥)')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(false)
+            .setValue(react.raw)
+        )
+      );
+      await interaction.showModal(modal);
+      return;
+    }
 
-    const cmdInput = new TextInputBuilder()
-      .setCustomId('commands_channel_id')
-      .setLabel('Commands Channel ID')
-      .setStyle(TextInputStyle.Short)
-      .setRequired(false)
-      .setValue(this.repo.getSetting('commands_channel_id') || '');
+    if (interaction.customId === 'setup_test_channels') {
+      await interaction.deferReply({ ephemeral: true });
+      const results = await this.testConfiguredChannels();
+      await interaction.editReply({ content: results });
+      return;
+    }
 
-    modal.addComponents(
-      new ActionRowBuilder<TextInputBuilder>().addComponents(logInput),
-      new ActionRowBuilder<TextInputBuilder>().addComponents(catInput),
-      new ActionRowBuilder<TextInputBuilder>().addComponents(cmdInput)
-    );
-
-    await interaction.showModal(modal);
+    if (interaction.customId === 'setup_clear_open') {
+      const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId('setup_clear_select')
+          .setPlaceholder('Choose a channel setting to clear...')
+          .addOptions(
+            { label: 'Clear Log Channel', value: 'log_channel_id' },
+            { label: 'Clear Catalog Showcase Channel', value: 'catalog_channel_id' },
+            { label: 'Clear Commands Channel', value: 'commands_channel_id' }
+          )
+      );
+      await interaction.reply({
+        content: 'Select which channel you want to unset:',
+        components: [row],
+        ephemeral: true
+      });
+    }
   }
 
   private async handleModalSubmit(interaction: ModalSubmitInteraction): Promise<void> {
-    if (interaction.customId !== 'setup_modal_submit') return;
     if (!this.hasDiscordPermission(interaction.user.id, 'manage_bot_settings')) {
       await interaction.reply({
         content: 'You do not have permission to configure bot channels.',
@@ -527,34 +699,125 @@ export class CozmeticsDiscordBot {
       return;
     }
 
-    const keys = ['log_channel_id', 'catalog_channel_id', 'commands_channel_id'] as const;
-    const updated: string[] = [];
-    for (const key of keys) {
-      const val = interaction.fields.getTextInputValue(key).trim();
-      if (val && /^\d{15,22}$/.test(val)) {
-        this.repo.setSetting(key, val);
-        updated.push(`${key}=${val}`);
+    if (interaction.customId === 'setup_modal_submit') {
+      const keys = ['log_channel_id', 'catalog_channel_id', 'commands_channel_id'] as const;
+      const updated: string[] = [];
+      for (const key of keys) {
+        const val = interaction.fields.getTextInputValue(key).trim();
+        if (val && /^\d{15,22}$/.test(val)) {
+          this.repo.setSetting(key, val);
+          updated.push(`${key}=${val}`);
+        }
       }
+
+      if (interaction.guildId) {
+        this.repo.setSetting('discord_guild_id', interaction.guildId);
+      }
+
+      if (updated.length > 0) {
+        this.repo.addAuditLog({
+          action: 'BOT_SETTINGS',
+          actorId: interaction.user.id,
+          actorName: interaction.user.username,
+          target: 'Discord Channels',
+          details: `Updated via /setup ID modal: ${updated.join(', ')}`
+        });
+      }
+
+      await interaction.reply({
+        ...this.buildSetupPanelPayload('Channel IDs updated!'),
+        ephemeral: true
+      });
+      return;
     }
 
-    if (interaction.guildId) {
-      this.repo.setSetting('discord_guild_id', interaction.guildId);
-    }
+    if (interaction.customId === 'setup_sticky_submit') {
+      const enabledRaw = interaction.fields.getTextInputValue('sticky_enabled').trim().toLowerCase();
+      const enabled = enabledRaw === 'on' || enabledRaw === 'true' || enabledRaw === 'yes';
+      const title = interaction.fields.getTextInputValue('sticky_title').trim();
+      const description = interaction.fields.getTextInputValue('sticky_description').trim();
+      const buttonLabel = interaction.fields.getTextInputValue('sticky_button_label').trim();
 
-    if (updated.length > 0) {
+      this.repo.setSetting('sticky_enabled', String(enabled));
+      this.repo.setSetting('sticky_title', title);
+      this.repo.setSetting('sticky_description', description);
+      this.repo.setSetting('sticky_button_label', buttonLabel);
+
       this.repo.addAuditLog({
         action: 'BOT_SETTINGS',
         actorId: interaction.user.id,
         actorName: interaction.user.username,
-        target: 'Discord Channels',
-        details: `Updated via /setup ID modal: ${updated.join(', ')}`
+        target: 'Sticky Message',
+        details: `Updated sticky message (${enabled ? 'ON' : 'OFF'}: ${title})`
       });
+
+      await this.refreshStickyMessage();
+
+      await interaction.reply({
+        ...this.buildSetupPanelPayload(`Sticky message updated (**${enabled ? 'ON' : 'OFF'}**).`),
+        ephemeral: true
+      });
+      return;
     }
 
-    await interaction.reply({
-      ...this.buildSetupPanelPayload('Channel IDs updated!'),
-      ephemeral: true
-    });
+    if (interaction.customId === 'setup_react_submit') {
+      const enabledRaw = interaction.fields.getTextInputValue('auto_react_enabled').trim().toLowerCase();
+      const enabled = enabledRaw === 'on' || enabledRaw === 'true' || enabledRaw === 'yes';
+      const emojis = interaction.fields.getTextInputValue('auto_react_emojis').trim();
+
+      this.repo.setSetting('auto_react_enabled', String(enabled));
+      if (emojis) {
+        this.repo.setSetting('auto_react_emojis', emojis);
+      }
+
+      this.repo.addAuditLog({
+        action: 'BOT_SETTINGS',
+        actorId: interaction.user.id,
+        actorName: interaction.user.username,
+        target: 'Auto-React',
+        details: `Updated auto-react (${enabled ? 'ON' : 'OFF'}: ${emojis || 'default'})`
+      });
+
+      await interaction.reply({
+        ...this.buildSetupPanelPayload(`Auto-React updated (**${enabled ? 'ON' : 'OFF'}**).`),
+        ephemeral: true
+      });
+    }
+  }
+
+  private async testConfiguredChannels(): Promise<string> {
+    const checks = [
+      { label: 'Log Channel', key: 'log_channel_id' },
+      { label: 'Catalog Showcase', key: 'catalog_channel_id' },
+      { label: 'Commands Channel', key: 'commands_channel_id' }
+    ];
+
+    const lines: string[] = ['**Channel Permission Check:**'];
+    for (const item of checks) {
+      const id = this.repo.getSetting(item.key);
+      if (!id) {
+        lines.push(`• **${item.label}:** ⚠️ Not configured`);
+        continue;
+      }
+      const ch = await this.getTextChannel(id);
+      if (!ch) {
+        lines.push(`• **${item.label}:** ❌ Cannot access <#${id}> (\`${id}\`)`);
+        continue;
+      }
+      const me = ch.guild.members.me;
+      const perms = me ? ch.permissionsFor(me) : null;
+      const canSend = perms?.has(PermissionFlagsBits.SendMessages) ?? false;
+      const canEmbed = perms?.has(PermissionFlagsBits.EmbedLinks) ?? false;
+      const canAttach = perms?.has(PermissionFlagsBits.AttachFiles) ?? false;
+      if (canSend && canEmbed && canAttach) {
+        lines.push(`• **${item.label}:** ✅ <#${id}> (Send, Embed, Attach OK)`);
+      } else {
+        lines.push(
+          `• **${item.label}:** ⚠️ <#${id}> missing: ${!canSend ? 'SendMessages ' : ''}${!canEmbed ? 'EmbedLinks ' : ''}${!canAttach ? 'AttachFiles' : ''}`
+        );
+      }
+    }
+    return lines.join('\n');
   }
 
   private async handleCatalogCommand(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -813,7 +1076,53 @@ export class CozmeticsDiscordBot {
     await channel.send({ embeds: [embed] }).catch(() => {});
   }
 
-  async syncCosmeticToCatalog(item: CosmeticRecord): Promise<void> {
+  private async applyAutoReactions(msg: Message): Promise<void> {
+    const react = this.getAutoReactConfig();
+    if (!react.enabled || react.emojis.length === 0) return;
+    for (const emoji of react.emojis) {
+      await msg.react(emoji).catch(() => {});
+    }
+  }
+
+  async refreshStickyMessage(): Promise<void> {
+    const channel = await this.getTextChannel(this.repo.getSetting('catalog_channel_id'));
+    if (!channel) return;
+
+    const oldStickyId = this.repo.getSetting('sticky_message_id');
+    if (oldStickyId) {
+      try {
+        const oldMsg = await channel.messages.fetch(oldStickyId);
+        await oldMsg.delete();
+      } catch {
+        // Ignore if already deleted
+      }
+      this.repo.setSetting('sticky_message_id', '');
+    }
+
+    const sticky = this.getStickyConfig();
+    if (!sticky.enabled) return;
+
+    const embed = new EmbedBuilder()
+      .setTitle(sticky.title)
+      .setDescription(sticky.description)
+      .setColor(0x5865f2);
+
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setLabel(sticky.buttonLabel)
+        .setStyle(ButtonStyle.Link)
+        .setURL(this.config.baseUrl)
+    );
+
+    try {
+      const sent = await channel.send({ embeds: [embed], components: [row] });
+      this.repo.setSetting('sticky_message_id', sent.id);
+    } catch (err: any) {
+      console.error('[Discord] Failed to post sticky message:', err?.message || err);
+    }
+  }
+
+  async syncCosmeticToCatalog(item: CosmeticRecord, skipSticky = false): Promise<void> {
     const channel = await this.getTextChannel(this.repo.getSetting('catalog_channel_id'));
     if (!channel) return;
 
@@ -838,6 +1147,10 @@ export class CozmeticsDiscordBot {
     try {
       const sent = await channel.send({ embeds: [embed], files });
       this.repo.updateDiscordMessageId(item.id, sent.id);
+      await this.applyAutoReactions(sent);
+      if (!skipSticky) {
+        await this.refreshStickyMessage();
+      }
     } catch (err: any) {
       console.error('[Discord] Failed to post catalog embed:', err?.message || err);
     }
@@ -862,8 +1175,9 @@ export class CozmeticsDiscordBot {
       .sort((a, b) => (a.cosmetic_number ?? 9999) - (b.cosmetic_number ?? 9999));
 
     for (const item of published) {
-      await this.syncCosmeticToCatalog(item);
+      await this.syncCosmeticToCatalog(item, true);
     }
+    await this.refreshStickyMessage();
     return published.length;
   }
 }
