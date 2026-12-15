@@ -12,7 +12,8 @@ import {
   UserPlus,
   Check,
   Crown,
-  Send
+  Send,
+  Search
 } from 'lucide-react';
 import {
   AdminProfile,
@@ -32,6 +33,7 @@ import {
   triggerCatalogSync,
   resetCatalogue
 } from '../api.js';
+import { DialogModal, DialogConfig } from './DialogModal.js';
 
 interface AdminPanelModalProps {
   isOpen: boolean;
@@ -40,15 +42,52 @@ interface AdminPanelModalProps {
   onCatalogReset?: () => void;
 }
 
-const PERMISSION_LABELS: Record<AdminPermission, { label: string; desc: string }> = {
-  upload_cosmetics: { label: 'Upload Cosmetics', desc: 'Upload and build new cosmetic packages' },
-  publish_cosmetics: { label: 'Publish / Unpublish', desc: 'Toggle visibility of cosmetics in catalogue' },
-  delete_cosmetics: { label: 'Delete Cosmetics', desc: 'Permanently delete cosmetic packages' },
-  catalog_sync: { label: 'Catalog Sync', desc: 'Run /catalog sync in Discord or Web Panel' },
-  view_logs: { label: 'View Activity Logs', desc: 'Inspect audit logs in the Admin Panel' },
-  manage_bot_settings: { label: 'Bot & Channels', desc: 'Configure Discord log/catalog/commands channels' },
-  manage_admins: { label: 'View Staff List', desc: 'View staff list via /admin list in Discord' }
+const PERMISSION_LABELS: Record<
+  AdminPermission,
+  { label: string; desc: string; category: 'Cosmetics' | 'Discord & Bot' | 'Studio' }
+> = {
+  upload_cosmetics: {
+    label: 'Upload Cosmetics',
+    desc: 'Upload assets and create new cosmetic drafts',
+    category: 'Cosmetics'
+  },
+  edit_cosmetics: {
+    label: 'Edit Cosmetics',
+    desc: 'Edit cosmetic details, transforms, and replace thumbnails',
+    category: 'Cosmetics'
+  },
+  publish_cosmetics: {
+    label: 'Publish / Unpublish',
+    desc: 'Make cosmetics live or hide them from players',
+    category: 'Cosmetics'
+  },
+  delete_cosmetics: {
+    label: 'Delete Cosmetics',
+    desc: 'Permanently delete cosmetic packages',
+    category: 'Cosmetics'
+  },
+  catalog_sync: {
+    label: 'Catalog Sync',
+    desc: 'Run /catalog sync in Discord or Web Panel',
+    category: 'Discord & Bot'
+  },
+  manage_bot_settings: {
+    label: 'Bot & Channels',
+    desc: 'Configure Discord log, catalog, and commands channels',
+    category: 'Discord & Bot'
+  },
+  view_logs: {
+    label: 'View Activity Logs',
+    desc: 'Inspect audit logs in the Admin Panel',
+    category: 'Studio'
+  }
 };
+
+const PERMISSION_CATEGORIES: Array<'Cosmetics' | 'Discord & Bot' | 'Studio'> = [
+  'Cosmetics',
+  'Discord & Bot',
+  'Studio'
+];
 
 type TabKey = 'logs' | 'staff' | 'bot' | 'api';
 
@@ -74,6 +113,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [newUsername, setNewUsername] = useState('');
   const [editingAdmin, setEditingAdmin] = useState<StaffAdmin | null>(null);
   const [editingPerms, setEditingPerms] = useState<AdminPermission[]>([]);
+  const [permSearch, setPermSearch] = useState('');
 
   // Bot & Channels
   const [botData, setBotData] = useState<BotSettingsResponse | null>(null);
@@ -84,6 +124,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [savingBot, setSavingBot] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [resettingCatalog, setResettingCatalog] = useState(false);
+  const [dialog, setDialog] = useState<DialogConfig | null>(null);
 
   const isOwner = admin?.role === 'owner';
   const hasPerm = (p: AdminPermission) => isOwner || Boolean(admin?.permissions.includes(p));
@@ -156,6 +197,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const openPermPopup = (target: StaffAdmin) => {
     setEditingAdmin(target);
     setEditingPerms([...target.permissions]);
+    setPermSearch('');
   };
 
   const togglePerm = (perm: AdminPermission) => {
@@ -176,17 +218,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
-  const handleRemoveAdmin = async (target: StaffAdmin) => {
-    if (!confirm(`Remove ${target.username} from Cozmetics Studio admins?`)) return;
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      await removeStaffAdmin(target.id);
-      setSuccessMsg(`Removed ${target.username}.`);
-      await loadStaff();
-    } catch (e: any) {
-      setErrorMsg(e.message);
-    }
+  const handleRemoveAdmin = (target: StaffAdmin) => {
+    setDialog({
+      mode: 'confirm',
+      variant: 'danger',
+      title: 'Remove Admin',
+      message: `Remove ${target.username} from Cozmetics Studio admins?`,
+      confirmLabel: 'Remove Admin',
+      onConfirm: async () => {
+        setErrorMsg(null);
+        setSuccessMsg(null);
+        try {
+          await removeStaffAdmin(target.id);
+          setSuccessMsg(`Removed ${target.username}.`);
+          await loadStaff();
+        } catch (e: any) {
+          setErrorMsg(e.message);
+        }
+      }
+    });
   };
 
   const handleSaveBotSettings = async (e: React.FormEvent) => {
@@ -224,29 +274,33 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
-  const handleCatalogReset = async () => {
-    if (
-      !confirm(
-        'WARNING: This will permanently delete ALL cosmetics, their ZIP/thumbnail files, and all Discord catalog posts, and reset numbering back to #100. Continue?'
-      )
-    ) {
-      return;
-    }
-    const typed = prompt('Type RESET to confirm clearing the entire catalogue:');
-    if (typed !== 'RESET') return;
-
-    setResettingCatalog(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      const res = await resetCatalogue();
-      setSuccessMsg(`Cleared ${res.clearedCount} cosmetic(s), deleted Discord catalog posts, and reset numbering to #100.`);
-      onCatalogReset?.();
-    } catch (e: any) {
-      setErrorMsg(e.message);
-    } finally {
-      setResettingCatalog(false);
-    }
+  const handleCatalogReset = () => {
+    setDialog({
+      mode: 'prompt',
+      variant: 'danger',
+      title: 'Clear Entire Catalogue & Reset (#100)',
+      message:
+        'WARNING: This will permanently delete ALL cosmetics, their ZIP/thumbnail files, and all Discord catalog posts, and reset numbering back to #100. Type RESET below to confirm.',
+      requiredText: 'RESET',
+      inputPlaceholder: 'Type RESET',
+      confirmLabel: 'Clear Everything',
+      onConfirm: async () => {
+        setResettingCatalog(true);
+        setErrorMsg(null);
+        setSuccessMsg(null);
+        try {
+          const res = await resetCatalogue();
+          setSuccessMsg(
+            `Cleared ${res.clearedCount} cosmetic(s), deleted Discord catalog posts, and reset numbering to #100.`
+          );
+          onCatalogReset?.();
+        } catch (e: any) {
+          setErrorMsg(e.message);
+        } finally {
+          setResettingCatalog(false);
+        }
+      }
+    });
   };
 
   const origin = window.location.origin;
@@ -298,7 +352,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           </button>
         </div>
 
-        <div className="modal-content" style={{ minHeight: '380px' }}>
+        <div className="modal-content" style={{ minHeight: '500px' }}>
           {errorMsg && <div className="alert-box alert-error">{errorMsg}</div>}
           {successMsg && <div className="alert-box alert-success">{successMsg}</div>}
 
@@ -604,22 +658,63 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 </button>
               </div>
               <div className="modal-content" style={{ padding: '1rem 1.25rem' }}>
-                <div className="perm-checkbox-list">
-                  {availablePerms.map((perm) => {
-                    const checked = editingPerms.includes(perm);
-                    const info = PERMISSION_LABELS[perm];
+                <div style={{ position: 'relative', marginBottom: '0.9rem' }}>
+                  <Search
+                    size={15}
+                    color="#9ba3be"
+                    style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-control"
+                    style={{ paddingLeft: '2.2rem' }}
+                    placeholder="Search permissions or category..."
+                    value={permSearch}
+                    onChange={(e) => setPermSearch(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+
+                <div className="perm-categories-scroll">
+                  {PERMISSION_CATEGORIES.map((cat) => {
+                    const q = permSearch.trim().toLowerCase();
+                    const permsInCat = availablePerms.filter((perm) => {
+                      const info = PERMISSION_LABELS[perm];
+                      if (!info || info.category !== cat) return false;
+                      if (!q) return true;
+                      return (
+                        info.label.toLowerCase().includes(q) ||
+                        info.desc.toLowerCase().includes(q) ||
+                        cat.toLowerCase().includes(q) ||
+                        perm.toLowerCase().includes(q)
+                      );
+                    });
+
+                    if (permsInCat.length === 0) return null;
+
                     return (
-                      <label key={perm} className={`perm-checkbox-row ${checked ? 'checked' : ''}`}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => togglePerm(perm)}
-                        />
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{info?.label || perm}</div>
-                          <div style={{ fontSize: '0.76rem', color: '#9ba3be' }}>{info?.desc}</div>
+                      <div key={cat} className="perm-category-group">
+                        <div className="perm-category-title">{cat}</div>
+                        <div className="perm-checkbox-list">
+                          {permsInCat.map((perm) => {
+                            const checked = editingPerms.includes(perm);
+                            const info = PERMISSION_LABELS[perm];
+                            return (
+                              <label key={perm} className={`perm-checkbox-row ${checked ? 'checked' : ''}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => togglePerm(perm)}
+                                />
+                                <div>
+                                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{info?.label || perm}</div>
+                                  <div style={{ fontSize: '0.76rem', color: '#9ba3be' }}>{info?.desc}</div>
+                                </div>
+                              </label>
+                            );
+                          })}
                         </div>
-                      </label>
+                      </div>
                     );
                   })}
                 </div>
@@ -636,6 +731,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             </div>
           </div>
         )}
+        <DialogModal dialog={dialog} onClose={() => setDialog(null)} />
       </div>
     </div>
   );

@@ -1,11 +1,11 @@
 export type AdminPermission =
   | 'upload_cosmetics'
+  | 'edit_cosmetics'
   | 'publish_cosmetics'
   | 'delete_cosmetics'
   | 'catalog_sync'
-  | 'view_logs'
   | 'manage_bot_settings'
-  | 'manage_admins';
+  | 'view_logs';
 
 export interface AdminProfile {
   id: string;

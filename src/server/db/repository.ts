@@ -4,18 +4,19 @@ export type AdminRole = 'owner' | 'admin';
 
 export const ALL_PERMISSIONS = [
   'upload_cosmetics',
+  'edit_cosmetics',
   'publish_cosmetics',
   'delete_cosmetics',
   'catalog_sync',
-  'view_logs',
   'manage_bot_settings',
-  'manage_admins'
+  'view_logs'
 ] as const;
 
 export type AdminPermission = (typeof ALL_PERMISSIONS)[number];
 
 export const DEFAULT_ADMIN_PERMISSIONS: AdminPermission[] = [
   'upload_cosmetics',
+  'edit_cosmetics',
   'publish_cosmetics',
   'catalog_sync',
   'view_logs'

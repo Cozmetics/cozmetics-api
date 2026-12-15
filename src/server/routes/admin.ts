@@ -17,6 +17,7 @@ import {
   createAuthMiddleware,
   requirePermission,
   requireOwner,
+  hasPermission,
   parsePermissions,
   SESSION_TTL_MS
 } from '../auth/auth.js';
@@ -301,7 +302,7 @@ export function registerAdminRoutes(
   // 5. Temporary upload endpoint (supports multipart file uploads or zip archives, and appending to existing uploadId)
   fastify.post(
     '/api/admin/upload-temp',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const query = request.query as { uploadId?: string };
       const uploadId = (query.uploadId && /^[a-f0-9-]+$/i.test(query.uploadId))
@@ -361,7 +362,7 @@ export function registerAdminRoutes(
   // 5b. Remove individual file from temporary upload session
   fastify.delete<{ Params: { uploadId: string; filename: string } }>(
     '/api/admin/upload-temp/:uploadId/:filename',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
     async (request, reply) => {
       const { uploadId, filename } = request.params;
       if (!/^[a-f0-9-]+$/i.test(uploadId)) {
@@ -396,7 +397,7 @@ export function registerAdminRoutes(
   // 5c. Delete entire temporary upload session (reset)
   fastify.delete<{ Params: { uploadId: string } }>(
     '/api/admin/upload-temp/:uploadId',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
     async (request, reply) => {
       const { uploadId } = request.params;
       if (!/^[a-f0-9-]+$/i.test(uploadId)) {
@@ -415,7 +416,7 @@ export function registerAdminRoutes(
   // 6. Inspect uploaded files
   fastify.post<{ Body: { uploadId?: string } }>(
     '/api/admin/inspect',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
     async (request, reply) => {
       const { uploadId } = request.body || {};
       if (!uploadId) {
@@ -459,7 +460,7 @@ export function registerAdminRoutes(
     };
   }>(
     '/api/admin/validate',
-    { preHandler: requireAdmin },
+    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
     async (request, reply) => {
       const data = request.body;
       const errors: string[] = [];
@@ -593,6 +594,15 @@ export function registerAdminRoutes(
         });
       }
 
+      const canPublish = hasPermission(request.admin, 'publish_cosmetics');
+      const existing = repo.getCosmeticById(data.id);
+      if (existing && existing.status === 'published' && !canPublish) {
+        return reply.status(403).send({
+          error: 'Forbidden',
+          message: "You do not have the 'publish_cosmetics' permission to overwrite a live published cosmetic."
+        });
+      }
+
       const targetDir = path.join(config.tempDir, data.uploadId);
       if (!fs.existsSync(targetDir)) {
         return reply.status(404).send({ error: 'Not Found', message: 'Upload folder not found or expired' });
@@ -652,7 +662,7 @@ export function registerAdminRoutes(
       fs.mkdirSync(config.thumbnailsDir, { recursive: true });
       fs.copyFileSync(thumbPath, thumbDestPath);
 
-      const status = data.publishImmediately ? 'published' : 'draft';
+      const status = data.publishImmediately && canPublish ? 'published' : 'draft';
       const now = Date.now();
 
       const record: CosmeticRecord = {
@@ -790,7 +800,7 @@ export function registerAdminRoutes(
     };
   }>(
     '/api/admin/packages/:id',
-    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
+    { preHandler: [requireAdmin, requirePermission('edit_cosmetics')] },
     async (request, reply) => {
       const id = request.params.id;
       const existing = repo.getCosmeticById(id);
@@ -889,7 +899,7 @@ export function registerAdminRoutes(
   // 10c. Replace cosmetic thumbnail
   fastify.post<{ Params: { id: string } }>(
     '/api/admin/packages/:id/thumbnail',
-    { preHandler: [requireAdmin, requirePermission('upload_cosmetics')] },
+    { preHandler: [requireAdmin, requirePermission('edit_cosmetics')] },
     async (request, reply) => {
       const id = request.params.id;
       const existing = repo.getCosmeticById(id);

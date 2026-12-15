@@ -252,7 +252,8 @@ export class CozmeticsDiscordBot {
     const sub = interaction.options.getSubcommand();
 
     if (sub === 'list') {
-      if (!this.hasDiscordPermission(interaction.user.id, 'manage_admins')) {
+      const isStaff = Boolean(this.repo.getAdminByDiscordId(interaction.user.id)) || this.isOwnerUser(interaction.user.id);
+      if (!isStaff) {
         await interaction.reply({ content: 'You do not have permission to view the admin list.', ephemeral: true });
         return;
       }

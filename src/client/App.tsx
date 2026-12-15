@@ -6,6 +6,7 @@ import { LoginModal } from './components/LoginModal.js';
 import { ManifestModal } from './components/ManifestModal.js';
 import { AdminPanelModal } from './components/AdminPanelModal.js';
 import { EditCosmeticModal } from './components/EditCosmeticModal.js';
+import { DialogModal, DialogConfig } from './components/DialogModal.js';
 import {
   checkAuth,
   logout,
@@ -36,6 +37,7 @@ export const App: React.FC = () => {
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [manifestItem, setManifestItem] = useState<CosmeticItem | null>(null);
   const [editItem, setEditItem] = useState<CosmeticItem | null>(null);
+  const [dialog, setDialog] = useState<DialogConfig | null>(null);
 
   const refreshData = async () => {
     setLoading(true);
@@ -111,7 +113,12 @@ export const App: React.FC = () => {
       await publishPackage(id);
       await refreshData();
     } catch (e: any) {
-      alert(e.message);
+      setDialog({
+        mode: 'alert',
+        variant: 'warning',
+        title: 'Action Blocked',
+        message: e.message
+      });
     }
   };
 
@@ -120,20 +127,38 @@ export const App: React.FC = () => {
       await unpublishPackage(id);
       await refreshData();
     } catch (e: any) {
-      alert(e.message);
+      setDialog({
+        mode: 'alert',
+        variant: 'warning',
+        title: 'Action Blocked',
+        message: e.message
+      });
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm(`Are you sure you want to completely delete '${id}'? This deletes both package files and database records.`)) {
-      return;
-    }
-    try {
-      await deletePackage(id);
-      await refreshData();
-    } catch (e: any) {
-      alert(e.message);
-    }
+  const handleDelete = (id: string) => {
+    setDialog({
+      mode: 'confirm',
+      variant: 'danger',
+      title: 'Delete Cosmetic',
+      message: `Are you sure you want to completely delete '${id}'? This deletes both package files and database records.`,
+      confirmLabel: 'Delete Permanently',
+      onConfirm: async () => {
+        try {
+          await deletePackage(id);
+          await refreshData();
+        } catch (e: any) {
+          setTimeout(() => {
+            setDialog({
+              mode: 'alert',
+              variant: 'warning',
+              title: 'Permission Denied',
+              message: e.message
+            });
+          }, 0);
+        }
+      }
+    });
   };
 
   // Filter items
@@ -259,6 +284,7 @@ export const App: React.FC = () => {
 
       <UploadModal
         isOpen={uploadOpen}
+        admin={adminProfile}
         onClose={() => setUploadOpen(false)}
         onSuccess={() => refreshData()}
       />
@@ -287,6 +313,8 @@ export const App: React.FC = () => {
         onClose={() => setEditItem(null)}
         onSuccess={() => refreshData()}
       />
+
+      <DialogModal dialog={dialog} onClose={() => setDialog(null)} />
     </div>
   );
 };

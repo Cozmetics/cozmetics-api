@@ -20,10 +20,11 @@ import {
   deleteTempFile,
   deleteTempSession
 } from '../api.js';
-import { InspectionData } from '../types.js';
+import { InspectionData, AdminProfile } from '../types.js';
 
 interface UploadModalProps {
   isOpen: boolean;
+  admin?: AdminProfile;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -37,7 +38,11 @@ function isImageFile(fn: string): boolean {
   return IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
-export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuccess }) => {
+export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose, onSuccess }) => {
+  const canPublish =
+    !admin?.permissions ||
+    admin?.role === 'owner' ||
+    admin?.permissions?.includes('publish_cosmetics');
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadId, setUploadId] = useState<string | null>(null);
@@ -813,22 +818,24 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
           </button>
 
           <button
-            className="btn-secondary"
+            className={canPublish ? 'btn-secondary' : 'btn-primary'}
             onClick={() => handleSubmit(false)}
             disabled={isSubmitting || uploading}
           >
             <Layers size={16} />
-            <span>Save as Draft</span>
+            <span>{isSubmitting && !canPublish ? 'Saving Draft...' : 'Save as Draft'}</span>
           </button>
 
-          <button
-            className="btn-primary"
-            onClick={() => handleSubmit(true)}
-            disabled={isSubmitting || uploading}
-          >
-            <CheckCircle2 size={16} />
-            <span>{isSubmitting ? 'Building & Publishing...' : 'Publish to Live'}</span>
-          </button>
+          {canPublish && (
+            <button
+              className="btn-primary"
+              onClick={() => handleSubmit(true)}
+              disabled={isSubmitting || uploading}
+            >
+              <CheckCircle2 size={16} />
+              <span>{isSubmitting ? 'Building & Publishing...' : 'Publish to Live'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
