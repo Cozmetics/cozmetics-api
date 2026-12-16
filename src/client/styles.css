@@ -470,7 +470,17 @@ input, select, textarea {
 
 .modal-content {
   padding: 1.5rem;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.modal-card > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .modal-footer {

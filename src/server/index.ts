@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { loadConfig } from './config.js';
 import { createServer } from './server.js';
+import { migrateLegacyWebpPackages } from './packager/migrateLegacyTextures.js';
 
 async function bootstrap() {
   const config = loadConfig();
@@ -11,6 +12,11 @@ async function bootstrap() {
   fs.mkdirSync(config.tempDir, { recursive: true });
 
   const { app, repo, discordBot } = await createServer(config);
+
+  const migrated = await migrateLegacyWebpPackages(repo, config);
+  if (migrated > 0) {
+    console.log(`[Migration] Auto-converted ${migrated} legacy WebP/GIF cosmetic package(s) to PNG spritesheets.`);
+  }
 
   // Start Discord bot if configured
   await discordBot.start();

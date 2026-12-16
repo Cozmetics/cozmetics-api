@@ -12,7 +12,7 @@ export interface PlacementPreset {
 export const PLACEMENT_PRESETS: PlacementPreset[] = [
   {
     key: 'halo',
-    label: 'Floating Halo',
+    label: 'Floating Headwear',
     category: 'HEADWEAR',
     slot: 'HEAD',
     scale: 1.0,
