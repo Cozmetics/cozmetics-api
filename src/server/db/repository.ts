@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 
 export type AdminRole = 'owner' | 'admin';
 
@@ -528,6 +529,81 @@ export class Repository {
       out[r.key] = r.value;
     }
     return out;
+  }
+
+  // Multiplayer Player Equipped Storage (compact SQLite, empty entries deleted)
+  getPlayerEquipped(uuid: string): Record<string, string> {
+    const row = this.db
+      .prepare("SELECT equipped_json FROM player_equipped WHERE uuid = ?")
+      .get(uuid) as { equipped_json: string } | undefined;
+    if (!row) return {};
+    try {
+      return JSON.parse(row.equipped_json) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  }
+
+  getPlayersEquippedBatch(uuids: string[]): Record<string, Record<string, string>> {
+    const cleanUuids = Array.from(new Set(uuids.filter((u) => typeof u === 'string' && u.length >= 8 && u.length <= 64))).slice(0, 50);
+    const out: Record<string, Record<string, string>> = {};
+    if (cleanUuids.length === 0) return out;
+
+    const placeholders = cleanUuids.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(`SELECT uuid, equipped_json FROM player_equipped WHERE uuid IN (${placeholders})`)
+      .all(...cleanUuids) as Array<{ uuid: string; equipped_json: string }>;
+
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.equipped_json) as Record<string, string>;
+        if (parsed && Object.keys(parsed).length > 0) {
+          out[r.uuid] = parsed;
+        }
+      } catch {
+        // skip corrupt JSON
+      }
+    }
+    return out;
+  }
+
+  savePlayerEquipped(
+    uuid: string,
+    username: string,
+    clientToken: string,
+    equipped: Record<string, string>
+  ): { ok: boolean; error?: string } {
+    const now = Date.now();
+    const tokenHash = crypto.createHash('sha256').update(clientToken).digest('hex');
+
+    const existing = this.db
+      .prepare("SELECT client_token_hash, updated_at FROM player_equipped WHERE uuid = ?")
+      .get(uuid) as { client_token_hash: string; updated_at: number } | undefined;
+
+    // Allow overwrite if token matches OR existing record is stale (> 14 days old)
+    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+    if (existing && existing.client_token_hash !== tokenHash && (now - existing.updated_at) < fourteenDaysMs) {
+      return { ok: false, error: 'Token mismatch for player UUID' };
+    }
+
+    // Prune very old rows (> 60 days) occasionally so SQLite stays tiny
+    if (Math.random() < 0.05) {
+      this.db.prepare("DELETE FROM player_equipped WHERE updated_at < ?").run(now - 60 * 24 * 60 * 60 * 1000);
+    }
+
+    if (Object.keys(equipped).length === 0) {
+      this.db.prepare("DELETE FROM player_equipped WHERE uuid = ?").run(uuid);
+      return { ok: true };
+    }
+
+    this.db
+      .prepare(`
+        INSERT OR REPLACE INTO player_equipped (uuid, username, client_token_hash, equipped_json, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+      .run(uuid, username.slice(0, 32), tokenHash, JSON.stringify(equipped), now);
+
+    return { ok: true };
   }
 }
 

@@ -75,6 +75,16 @@ export function initDatabase(dbPath: string): DatabaseSync {
       value TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS player_equipped (
+      uuid TEXT PRIMARY KEY,
+      username TEXT NOT NULL DEFAULT '',
+      client_token_hash TEXT NOT NULL,
+      equipped_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_player_equipped_updated ON player_equipped(updated_at);
   `);
 
   // Safe column migrations for existing databases

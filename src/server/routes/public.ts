@@ -1,10 +1,18 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { Repository } from '../db/repository.js';
 import { AppConfig } from '../config.js';
 
+const ALLOWED_EQUIP_CATEGORIES = new Set([
+  'PET', 'WINGS', 'AURA', 'HEADWEAR', 'FACE', 'BACK', 'FISTS', 'BOOTS'
+]);
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository, config: AppConfig) {
+  let cachedCatalogGzip: { key: string; raw: Buffer; gzip: Buffer } | null = null;
   // Service health
   fastify.get('/api/health', async () => {
     return {
@@ -62,10 +70,25 @@ export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository,
 
     reply.header('ETag', etag);
     reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    return reply.send({
-      revision,
-      cosmetics
-    });
+    reply.header('Vary', 'Accept-Encoding');
+
+    const cacheKey = `${revision}:${effectiveBaseUrl}`;
+    if (!cachedCatalogGzip || cachedCatalogGzip.key !== cacheKey) {
+      const payloadBuf = Buffer.from(JSON.stringify({ revision, cosmetics }), 'utf8');
+      cachedCatalogGzip = {
+        key: cacheKey,
+        raw: payloadBuf,
+        gzip: zlib.gzipSync(payloadBuf, { level: 6 })
+      };
+    }
+
+    reply.header('Content-Type', 'application/json; charset=utf-8');
+    const acceptEncoding = String(request.headers['accept-encoding'] || '');
+    if (acceptEncoding.includes('gzip')) {
+      reply.header('Content-Encoding', 'gzip');
+      return reply.send(cachedCatalogGzip.gzip);
+    }
+    return reply.send(cachedCatalogGzip.raw);
   };
 
   // Primary catalogue route
@@ -200,7 +223,74 @@ export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository,
   fastify.get('/mod/link/status', statusHandler);
   fastify.get('/api/v1/mod/link/status', statusHandler);
 
-  const equippedHandler = async () => ({ equipped: {} });
-  fastify.get('/mod/players/:uuid/equipped', equippedHandler);
-  fastify.get('/api/v1/mod/players/:uuid/equipped', equippedHandler);
+  // Single player equipped GET
+  const getEquippedHandler = async (
+    request: FastifyRequest<{ Params: { uuid: string } }>,
+    reply: FastifyReply
+  ) => {
+    const uuid = request.params.uuid.trim().toLowerCase();
+    if (!UUID_REGEX.test(uuid)) {
+      return reply.status(400).send({ error: 'Bad Request', message: 'Invalid player UUID' });
+    }
+    reply.header('Cache-Control', 'public, max-age=10');
+    return reply.send({ equipped: repo.getPlayerEquipped(uuid) });
+  };
+  fastify.get('/mod/players/:uuid/equipped', getEquippedHandler);
+  fastify.get('/api/v1/mod/players/:uuid/equipped', getEquippedHandler);
+
+  // Offline & online client sync: save equipped map with client-local token
+  const putEquippedHandler = async (
+    request: FastifyRequest<{
+      Params: { uuid: string };
+      Body: { username?: string; clientToken?: string; equipped?: Record<string, string> };
+    }>,
+    reply: FastifyReply
+  ) => {
+    const uuid = request.params.uuid.trim().toLowerCase();
+    if (!UUID_REGEX.test(uuid)) {
+      return reply.status(400).send({ error: 'Bad Request', message: 'Invalid player UUID' });
+    }
+
+    const body = request.body || {};
+    const clientToken = typeof body.clientToken === 'string' ? body.clientToken.trim() : '';
+    if (clientToken.length < 16 || clientToken.length > 128) {
+      return reply.status(400).send({ error: 'Bad Request', message: 'Valid clientToken required' });
+    }
+
+    const sanitized: Record<string, string> = {};
+    if (body.equipped && typeof body.equipped === 'object') {
+      for (const [k, v] of Object.entries(body.equipped)) {
+        const cat = String(k).toUpperCase();
+        if (ALLOWED_EQUIP_CATEGORIES.has(cat) && typeof v === 'string' && v.trim().length > 0 && v.length <= 128) {
+          sanitized[cat] = v.trim();
+        }
+      }
+    }
+
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const result = repo.savePlayerEquipped(uuid, username, clientToken, sanitized);
+    if (!result.ok) {
+      return reply.status(403).send({ error: 'Forbidden', message: result.error || 'Unauthorized' });
+    }
+
+    return reply.send({ ok: true, equipped: sanitized });
+  };
+  fastify.put('/mod/players/:uuid/equipped', putEquippedHandler);
+  fastify.post('/mod/players/:uuid/equipped', putEquippedHandler);
+  fastify.put('/api/v1/mod/players/:uuid/equipped', putEquippedHandler);
+  fastify.post('/api/v1/mod/players/:uuid/equipped', putEquippedHandler);
+
+  // Batch fetch equipped cosmetics for up to 50 nearby players in 1 request
+  const batchEquippedHandler = async (
+    request: FastifyRequest<{ Body: { uuids?: string[] } }>,
+    reply: FastifyReply
+  ) => {
+    const raw = Array.isArray(request.body?.uuids) ? request.body.uuids : [];
+    const valid = raw
+      .filter((u): u is string => typeof u === 'string' && UUID_REGEX.test(u.trim()))
+      .map((u) => u.trim().toLowerCase());
+    return reply.send({ players: repo.getPlayersEquippedBatch(valid) });
+  };
+  fastify.post('/mod/players/equipped-batch', batchEquippedHandler);
+  fastify.post('/api/v1/mod/players/equipped-batch', batchEquippedHandler);
 }
