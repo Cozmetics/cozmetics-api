@@ -1056,7 +1056,8 @@ export class CozmeticsDiscordBot {
   async logCosmeticAction(
     action: 'added' | 'updated' | 'published' | 'unpublished' | 'deleted',
     item: CosmeticRecord,
-    actorName: string
+    actorName: string,
+    changeDetails?: string
   ): Promise<void> {
     const channel = await this.getTextChannel(this.repo.getSetting('log_channel_id'));
     if (!channel) return;
@@ -1083,7 +1084,7 @@ export class CozmeticsDiscordBot {
       .setTitle(`${labelMap[action]} — #${num} ${item.name}`)
       .setColor(colorMap[action])
       .addFields(
-        { name: 'Number', value: `#${num}`, inline: true },
+        { name: 'Cosmetic No.', value: `#${num}`, inline: true },
         { name: 'ID', value: `\`${item.id}\``, inline: true },
         { name: 'By Admin', value: actorName, inline: true },
         { name: 'Category / Slot', value: `${item.category} / ${item.slot}`, inline: true },
@@ -1091,6 +1092,14 @@ export class CozmeticsDiscordBot {
         { name: 'Status', value: item.status, inline: true }
       )
       .setTimestamp();
+
+    if (changeDetails && changeDetails.trim()) {
+      embed.addFields({
+        name: action === 'updated' ? 'What Changed' : 'Details',
+        value: changeDetails.trim().slice(0, 1024),
+        inline: false
+      });
+    }
 
     if (attachmentUrl) {
       embed.setImage(attachmentUrl);

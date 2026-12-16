@@ -722,7 +722,14 @@ export function registerAdminRoutes(
         details: `Created/updated ${saved.name} (${saved.category} / ${saved.slot}, status: ${saved.status})`
       });
 
-      await discordBot?.logCosmeticAction('added', saved, request.admin!.username);
+      const createSummary = [
+        `• **Status:** ${saved.status}`,
+        `• **Model:** \`${saved.model_filename}\``,
+        `• **Texture:** \`${saved.texture_filename}\``,
+        ...(saved.animation_filename ? [`• **Animation:** \`${saved.animation_filename}\``] : [])
+      ].join('\n');
+
+      await discordBot?.logCosmeticAction('added', saved, request.admin!.username, createSummary);
       if (saved.status === 'published') {
         await discordBot?.syncCosmeticToCatalog(saved);
       }
@@ -766,7 +773,7 @@ export function registerAdminRoutes(
         target: `#${updated.cosmetic_number} ${updated.id}`,
         details: `Published ${updated.name}`
       });
-      await discordBot?.logCosmeticAction('published', updated, request.admin!.username);
+      await discordBot?.logCosmeticAction('published', updated, request.admin!.username, '• Cosmetic set live in catalog');
       await discordBot?.syncCosmeticToCatalog(updated);
 
       return reply.send({
@@ -798,7 +805,7 @@ export function registerAdminRoutes(
         target: `#${updated.cosmetic_number} ${updated.id}`,
         details: `Unpublished ${updated.name}`
       });
-      await discordBot?.logCosmeticAction('unpublished', updated, request.admin!.username);
+      await discordBot?.logCosmeticAction('unpublished', updated, request.admin!.username, '• Cosmetic hidden from live catalog');
       await discordBot?.syncCosmeticToCatalog(updated);
 
       return reply.send({
@@ -920,14 +927,28 @@ export function registerAdminRoutes(
       });
 
       if (updated) {
+        const diffs: string[] = [];
+        if (nextName !== existing.name) diffs.push(`• **Name:** ${existing.name} → ${updated.name}`);
+        if (nextCategory !== existing.category) diffs.push(`• **Category:** ${existing.category} → ${updated.category}`);
+        if (nextSlot !== existing.slot) diffs.push(`• **Slot:** ${existing.slot} → ${updated.slot}`);
+        if (nextAuthor !== existing.author) diffs.push(`• **Author:** ${existing.author} → ${updated.author}`);
+        if (nextDesc !== existing.description) diffs.push('• **Description:** updated');
+        if (nextScale !== existing.scale) diffs.push(`• **Scale:** ${existing.scale.toFixed(2)}x → ${updated.scale.toFixed(2)}x`);
+        if (nextTranslateY !== existing.translate_y) diffs.push(`• **Height (Y):** ${existing.translate_y.toFixed(2)} → ${updated.translate_y.toFixed(2)}`);
+        if (nextTranslateZ !== (existing.translate_z ?? 0.0)) diffs.push(`• **Depth (Z):** ${(existing.translate_z ?? 0.0).toFixed(2)} → ${(updated.translate_z ?? 0.0).toFixed(2)}`);
+        if (nextFloating !== (existing.floating ?? 0)) diffs.push(`• **Floating mode:** ${existing.floating ? 'On' : 'Off'} → ${updated.floating ? 'On' : 'Off'}`);
+        if (nextStaticLighting !== existing.static_lighting) diffs.push(`• **Static Fullbright:** ${existing.static_lighting ? 'On' : 'Off'} → ${updated.static_lighting ? 'On' : 'Off'}`);
+
+        const changeSummary = diffs.length > 0 ? diffs.join('\n') : '• Re-saved without property changes';
+
         repo.addAuditLog({
           action: 'COSMETIC_UPDATE',
           actorId: request.admin!.discordId || request.admin!.id,
           actorName: request.admin!.username,
           target: `#${updated.cosmetic_number} ${updated.id}`,
-          details: `Updated ${updated.name} (${updated.category} / ${updated.slot}, scale ${updated.scale}x, Y ${updated.translate_y})`
+          details: diffs.length > 0 ? diffs.map((d) => d.replace(/\*\*/g, '').replace(/^• /, '')).join('; ') : `Re-saved ${updated.name}`
         });
-        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username);
+        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username, changeSummary);
         if (updated.status === 'published') {
           await discordBot?.syncCosmeticToCatalog(updated);
         }
@@ -1001,7 +1022,12 @@ export function registerAdminRoutes(
           target: `#${updated.cosmetic_number} ${updated.id}`,
           details: `Updated thumbnail (${thumbFilename})`
         });
-        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username);
+        await discordBot?.logCosmeticAction(
+          'updated',
+          updated,
+          request.admin!.username,
+          `• **Thumbnail replaced:** \`${thumbFilename}\``
+        );
         if (updated.status === 'published') {
           await discordBot?.syncCosmeticToCatalog(updated);
         }
@@ -1138,7 +1164,10 @@ export function registerAdminRoutes(
           target: `#${updated.cosmetic_number} ${updated.id}`,
           details: `Updated package assets: ${changedLabels.join(', ') || 'rebuilt package'}`
         });
-        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username);
+        const assetLines = changedLabels.length > 0
+          ? changedLabels.map((c) => `• ${c}`).join('\n')
+          : '• Package rebuilt cleanly';
+        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username, assetLines);
         if (updated.status === 'published') {
           await discordBot?.syncCosmeticToCatalog(updated);
         }
@@ -1167,7 +1196,12 @@ export function registerAdminRoutes(
       const pkgPath = path.join(config.packagesDir, item.package_filename);
       const thumbPath = path.join(config.thumbnailsDir, item.thumbnail_filename);
 
-      await discordBot?.logCosmeticAction('deleted', item, request.admin!.username);
+      await discordBot?.logCosmeticAction(
+        'deleted',
+        item,
+        request.admin!.username,
+        `• Permanently deleted package \`${item.package_filename}\` and Discord catalog post`
+      );
       await discordBot?.deleteCosmeticFromCatalog(item.discord_message_id);
 
       fs.rmSync(pkgPath, { force: true });
