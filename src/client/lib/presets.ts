@@ -61,6 +61,16 @@ export const PLACEMENT_PRESETS: PlacementPreset[] = [
     floating: false
   },
   {
+    key: 'face_hud',
+    label: 'Face / HUD',
+    category: 'FACE',
+    slot: 'HEAD',
+    scale: 1.0,
+    translateY: 0.0,
+    translateZ: -0.25,
+    floating: false
+  },
+  {
     key: 'wings',
     label: 'Wings',
     category: 'WINGS',
@@ -69,15 +79,5 @@ export const PLACEMENT_PRESETS: PlacementPreset[] = [
     translateY: 0.0,
     translateZ: 0.05,
     floating: false
-  },
-  {
-    key: 'aura',
-    label: 'Floating Aura',
-    category: 'AURA',
-    slot: 'BODY',
-    scale: 1.0,
-    translateY: 0.0,
-    translateZ: 0.0,
-    floating: true
   }
 ];
