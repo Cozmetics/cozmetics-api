@@ -176,7 +176,7 @@ export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository,
       const contentType = MIME_MAP[ext] || 'application/octet-stream';
 
       reply.header('Content-Type', contentType);
-      reply.header('Cache-Control', 'public, max-age=86400');
+      reply.header('Cache-Control', 'no-cache');
       return reply.send(fs.createReadStream(filePath));
     }
   );

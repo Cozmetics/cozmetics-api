@@ -21,7 +21,7 @@ export const CosmeticCard: React.FC<CosmeticCardProps> = ({
   onEdit,
   onViewManifest
 }) => {
-  const thumbUrl = `/api/thumbnails/${encodeURIComponent(item.thumbnail_filename)}`;
+  const thumbUrl = `/api/thumbnails/${encodeURIComponent(item.thumbnail_filename)}?t=${item.updated_at}`;
   const packageDownloadUrl = `/api/packages/${encodeURIComponent(item.id)}/${encodeURIComponent(item.version)}`;
 
   const badgeClass =

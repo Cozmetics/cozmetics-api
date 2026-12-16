@@ -931,7 +931,7 @@ export function registerAdminRoutes(
       const thumbFilename = `${safeId}${ext}`;
       const destThumbPath = path.join(config.thumbnailsDir, thumbFilename);
 
-      if (existing.thumbnail_filename && existing.thumbnail_filename !== thumbFilename) {
+      if (existing.thumbnail_filename) {
         fs.rmSync(path.join(config.thumbnailsDir, existing.thumbnail_filename), { force: true });
       }
       fs.writeFileSync(destThumbPath, buffer);

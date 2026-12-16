@@ -800,8 +800,8 @@ export class CozmeticsDiscordBot {
     if (interaction.customId === 'setup_react_submit') {
       const enabledRaw = interaction.fields.getTextInputValue('auto_react_enabled').trim().toLowerCase();
       const enabled = enabledRaw === 'on' || enabledRaw === 'true' || enabledRaw === 'yes';
-      const e1 = interaction.fields.getTextInputValue('auto_react_emoji_1').trim();
-      const e2 = interaction.fields.getTextInputValue('auto_react_emoji_2').trim();
+      const e1 = this.resolveEmoji(interaction.fields.getTextInputValue('auto_react_emoji_1').trim(), interaction.guild);
+      const e2 = this.resolveEmoji(interaction.fields.getTextInputValue('auto_react_emoji_2').trim(), interaction.guild);
       const combined = [e1, e2].filter(Boolean).slice(0, 2).join(',');
 
       this.repo.setSetting('auto_react_enabled', String(enabled));
@@ -1115,11 +1115,40 @@ export class CozmeticsDiscordBot {
     await channel.send({ embeds: [embed] }).catch(() => {});
   }
 
+  private resolveEmoji(input: string, guild?: import('discord.js').Guild | null): string {
+    const trimmed = input.trim();
+    if (!trimmed) return '';
+    // Already full custom emoji syntax <:name:id> or <a:name:id>
+    if (/^<a?:[^:]+:\d+>$/.test(trimmed)) return trimmed;
+
+    const emojisCache = guild?.emojis?.cache || this.client?.emojis.cache;
+    // Numeric emoji ID
+    if (/^\d{17,21}$/.test(trimmed)) {
+      const found = emojisCache?.get(trimmed) || this.client?.emojis.cache.get(trimmed);
+      return found ? found.toString() : trimmed;
+    }
+
+    // :name: or plain ASCII name -> look up server custom emoji by name
+    const nameMatch = trimmed.match(/^:?([a-zA-Z0-9_]{2,32}):?$/);
+    if (nameMatch) {
+      const target = nameMatch[1].toLowerCase();
+      const found =
+        emojisCache?.find((e) => e.name?.toLowerCase() === target) ||
+        this.client?.emojis.cache.find((e) => e.name?.toLowerCase() === target);
+      if (found) return found.toString();
+    }
+
+    return trimmed;
+  }
+
   private async applyAutoReactions(msg: Message): Promise<void> {
     const react = this.getAutoReactConfig();
     if (!react.enabled || react.emojis.length === 0) return;
-    for (const emoji of react.emojis.slice(0, 2)) {
-      await msg.react(emoji).catch(() => {});
+    for (const rawEmoji of react.emojis.slice(0, 2)) {
+      const resolved = this.resolveEmoji(rawEmoji, msg.guild);
+      if (resolved) {
+        await msg.react(resolved).catch(() => {});
+      }
     }
   }
 
