@@ -1429,6 +1429,12 @@ export function registerAdminRoutes(
       if (stickyChanged) {
         await discordBot?.refreshStickyMessage();
       }
+      if (
+        (typeof request.body?.auto_react_enabled === 'string' || typeof request.body?.auto_react_emojis === 'string') &&
+        repo.getSetting('auto_react_enabled') === 'true'
+      ) {
+        void discordBot?.syncCatalogReactions();
+      }
 
       return {
         success: true,

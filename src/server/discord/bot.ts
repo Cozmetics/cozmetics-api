@@ -817,9 +817,15 @@ export class CozmeticsDiscordBot {
         details: `Updated auto-react (${enabled ? 'ON' : 'OFF'}: ${combined || 'default'})`
       });
 
-      await interaction.reply({
-        ...this.buildSetupPanelPayload(`Auto-React updated (**${enabled ? 'ON' : 'OFF'}**).`),
-        ephemeral: true
+      await interaction.deferReply({ ephemeral: true });
+      let statusNote = `Auto-React updated (**${enabled ? 'ON' : 'OFF'}**).`;
+      if (enabled) {
+        const resultMsg = await this.cleanCatalogReactions();
+        statusNote = `Auto-React **ON** (${this.getAutoReactConfig().emojis.join(' ')}). ${resultMsg}`;
+      }
+
+      await interaction.editReply({
+        ...this.buildSetupPanelPayload(statusNote)
       });
     }
   }
@@ -1159,6 +1165,10 @@ export class CozmeticsDiscordBot {
         await msg.react(resolved).catch(() => {});
       }
     }
+  }
+
+  async syncCatalogReactions(): Promise<string> {
+    return this.cleanCatalogReactions();
   }
 
   private async cleanCatalogReactions(): Promise<string> {
