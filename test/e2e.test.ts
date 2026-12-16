@@ -201,7 +201,7 @@ describe('End-to-End Publishing Pipeline Test', () => {
       id: 'cozmetics:blood_dragon_wings',
       version: '1.0.0',
       model: 'demon2024BloodDragonWings.geo.json',
-      texture: 'demon2024BloodDragonWings.webp',
+      texture: 'demon2024BloodDragonWings.png',
       slot: 'BODY',
       transform: {
         translate_y: 0.0,
@@ -213,7 +213,7 @@ describe('End-to-End Publishing Pipeline Test', () => {
     });
 
     assert.ok(zip.getEntry('demon2024BloodDragonWings.geo.json'));
-    assert.ok(zip.getEntry('demon2024BloodDragonWings.webp'));
+    assert.ok(zip.getEntry('demon2024BloodDragonWings.png'));
     assert.ok(zip.getEntry('demon2024BloodDragonWings.animation.json'));
 
     // 8. Test unpublishing

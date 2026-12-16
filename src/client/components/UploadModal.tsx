@@ -21,6 +21,7 @@ import {
   deleteTempSession
 } from '../api.js';
 import { InspectionData, AdminProfile } from '../types.js';
+import { PLACEMENT_PRESETS } from '../lib/presets.js';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -68,8 +69,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose
 
   // Transforms
   const [translateY, setTranslateY] = useState(0.0);
+  const [translateZ, setTranslateZ] = useState(0.0);
   const [scale, setScale] = useState(1.0);
   const [staticLighting, setStaticLighting] = useState(false);
+  const [floating, setFloating] = useState(false);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -103,8 +106,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose
     setAnimationFile('');
     setIdleAnimation('');
     setTranslateY(0.0);
+    setTranslateZ(0.0);
     setScale(1.0);
     setStaticLighting(false);
+    setFloating(false);
     setActivePreset(null);
     setShowAdvanced(false);
     setManifestPreview(null);
@@ -113,37 +118,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose
   };
 
   const applyPreset = (presetKey: string) => {
-    setActivePreset(presetKey);
-    switch (presetKey) {
-      case 'shoulder':
-        setScale(0.35);
-        setTranslateY(0.65);
-        setSlot('BODY');
-        setCategory('PET');
-        break;
-      case 'floating':
-        setScale(0.40);
-        setTranslateY(0.40);
-        setSlot('PET');
-        setCategory('PET');
-        break;
-      case 'head':
-        setScale(0.70);
-        setTranslateY(0.00);
-        setSlot('HEAD');
-        setCategory('HEADWEAR');
-        break;
-      case 'held':
-        setScale(0.50);
-        setTranslateY(0.00);
-        setSlot('ARMS');
-        setCategory('FISTS');
-        break;
-      case 'full':
-        setScale(1.00);
-        setTranslateY(0.00);
-        break;
-    }
+    const preset = PLACEMENT_PRESETS.find((p) => p.key === presetKey);
+    if (!preset) return;
+    setActivePreset(preset.key);
+    setCategory(preset.category);
+    setSlot(preset.slot);
+    setScale(preset.scale);
+    setTranslateY(preset.translateY);
+    setTranslateZ(preset.translateZ);
+    setFloating(preset.floating);
   };
 
   // Reset form when modal opens or closes
@@ -314,8 +297,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose
       idleAnimation: isAnimated ? idleAnimation : undefined,
       transform: {
         translate_y: translateY,
+        translate_z: translateZ,
         scale,
-        static_lighting: staticLighting
+        static_lighting: staticLighting,
+        floating
       }
     };
 
@@ -365,8 +350,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose
       idleAnimation: isAnimated ? idleAnimation : undefined,
       transform: {
         translate_y: translateY,
+        translate_z: translateZ,
         scale,
-        static_lighting: staticLighting
+        static_lighting: staticLighting,
+        floating
       },
       publishImmediately
     };
@@ -770,16 +757,79 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, admin, onClose
               />
             </div>
 
-            <div className="form-group full-width">
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={staticLighting}
-                  onChange={(e) => setStaticLighting(e.target.checked)}
-                  style={{ width: '18px', height: '18px', accentColor: '#6366f1' }}
-                />
-                <span style={{ fontSize: '0.85rem' }}>Enable static fullbright lighting (for glowing cosmetics/auras)</span>
-              </label>
+            <div className="form-group full-width" style={{ marginTop: '0.35rem', padding: '0.75rem', borderRadius: '8px', background: 'rgba(15, 23, 42, 0.45)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem' }}>
+                <span className="form-label" style={{ margin: 0 }}>Placement & Style Presets</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScale(1.0);
+                    setTranslateY(0.0);
+                    setTranslateZ(0.0);
+                    setFloating(false);
+                    setActivePreset(null);
+                  }}
+                  style={{ fontSize: '0.75rem', color: '#94a3b8', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}
+                >
+                  Reset Offsets
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.75rem' }}>
+                {PLACEMENT_PRESETS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    className={activePreset === p.key ? 'btn-primary action-btn-sm' : 'btn-secondary action-btn-sm'}
+                    onClick={() => applyPreset(p.key)}
+                    style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', marginBottom: '0.6rem' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '0.2rem' }}>
+                    <span>Scale</span>
+                    <span style={{ color: '#a5b4fc', fontFamily: 'var(--font-mono)' }}>{Number(scale).toFixed(2)}x</span>
+                  </div>
+                  <input type="range" min="0.1" max="2.5" step="0.05" value={scale} onChange={(e) => setScale(parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#6366f1' }} />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '0.2rem' }}>
+                    <span>Height (Y)</span>
+                    <span style={{ color: '#a5b4fc', fontFamily: 'var(--font-mono)' }}>{Number(translateY).toFixed(2)}</span>
+                  </div>
+                  <input type="range" min="-1.5" max="1.5" step="0.05" value={translateY} onChange={(e) => setTranslateY(parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#6366f1' }} />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '0.2rem' }}>
+                    <span>Depth Back/Front (Z)</span>
+                    <span style={{ color: '#a5b4fc', fontFamily: 'var(--font-mono)' }}>{Number(translateZ).toFixed(2)}</span>
+                  </div>
+                  <input type="range" min="-1.0" max="1.0" step="0.05" value={translateZ} onChange={(e) => setTranslateZ(parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#6366f1' }} />
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={floating}
+                    onChange={(e) => setFloating(e.target.checked)}
+                    style={{ width: '17px', height: '17px', accentColor: '#6366f1' }}
+                  />
+                  <span style={{ fontSize: '0.84rem' }}>Floating mode (hover upright without tilting with head/body — ideal for halos & floating pets)</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={staticLighting}
+                    onChange={(e) => setStaticLighting(e.target.checked)}
+                    style={{ width: '17px', height: '17px', accentColor: '#6366f1' }}
+                  />
+                  <span style={{ fontSize: '0.84rem' }}>Enable static fullbright lighting (for glowing cosmetics/auras)</span>
+                </label>
+              </div>
             </div>
 
             <div className="form-group full-width">

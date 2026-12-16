@@ -65,8 +65,10 @@ export interface CosmeticItem {
   animation_filename: string | null;
   idle_animation: string | null;
   translate_y: number;
+  translate_z?: number;
   scale: number;
   static_lighting: number;
+  floating?: number;
   status: 'published' | 'draft' | 'unpublished';
   created_at: number;
   updated_at: number;

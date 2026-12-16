@@ -456,7 +456,13 @@ export function registerAdminRoutes(
       isAnimated?: boolean;
       animationFile?: string;
       idleAnimation?: string;
-      transform?: { translate_y?: number; scale?: number; static_lighting?: boolean };
+      transform?: {
+        translate_y?: number;
+        translate_z?: number;
+        scale?: number;
+        static_lighting?: boolean;
+        floating?: boolean;
+      };
     };
   }>(
     '/api/admin/validate',
@@ -525,6 +531,9 @@ export function registerAdminRoutes(
       const resolvedSlot = (data.slot || 'BODY').toUpperCase();
       const version = data.version?.trim() || '1.0.0';
 
+      const validateTranslateZ = data.transform?.translate_z ?? 0.0;
+      const validateFloating = Boolean(data.transform?.floating);
+
       const manifestPreview: any = {
         id: data.id,
         version,
@@ -533,8 +542,10 @@ export function registerAdminRoutes(
         slot: resolvedSlot,
         transform: {
           translate_y: data.transform?.translate_y ?? 0.0,
+          ...(validateTranslateZ !== 0 ? { translate_z: validateTranslateZ } : {}),
           scale: data.transform?.scale ?? 1.0,
-          static_lighting: Boolean(data.transform?.static_lighting)
+          static_lighting: Boolean(data.transform?.static_lighting),
+          ...(validateFloating ? { floating: true } : {})
         }
       };
 
@@ -578,7 +589,13 @@ export function registerAdminRoutes(
       isAnimated?: boolean;
       animationFile?: string;
       idleAnimation?: string;
-      transform?: { translate_y?: number; scale?: number; static_lighting?: boolean };
+      transform?: {
+        translate_y?: number;
+        translate_z?: number;
+        scale?: number;
+        static_lighting?: boolean;
+        floating?: boolean;
+      };
       publishImmediately?: boolean;
     };
   }>(
@@ -665,6 +682,10 @@ export function registerAdminRoutes(
       const status = data.publishImmediately && canPublish ? 'published' : 'draft';
       const now = Date.now();
 
+      const hasAnimatedTexture = Boolean(
+        buildResult.manifestObj.texture_frames && buildResult.manifestObj.texture_frames > 1
+      );
+
       const record: CosmeticRecord = {
         id: data.id,
         name: data.name.trim(),
@@ -676,14 +697,16 @@ export function registerAdminRoutes(
         thumbnail_filename: thumbFilename,
         description: data.description?.trim() || '',
         author: data.author?.trim() || 'Cozmetics Official',
-        is_animated: data.isAnimated ? 1 : 0,
-        model_filename: path.basename(data.modelFile),
-        texture_filename: path.basename(data.textureFile),
-        animation_filename: data.animationFile ? path.basename(data.animationFile) : null,
+        is_animated: data.isAnimated || hasAnimatedTexture ? 1 : 0,
+        model_filename: buildResult.manifestObj.model,
+        texture_filename: buildResult.manifestObj.texture,
+        animation_filename: buildResult.manifestObj.animation || null,
         idle_animation: data.idleAnimation || null,
         translate_y: data.transform?.translate_y ?? 0.0,
+        translate_z: data.transform?.translate_z ?? 0.0,
         scale: data.transform?.scale ?? 1.0,
         static_lighting: data.transform?.static_lighting ? 1 : 0,
+        floating: data.transform?.floating ? 1 : 0,
         status,
         created_at: now,
         updated_at: now
@@ -796,7 +819,13 @@ export function registerAdminRoutes(
       slot?: string;
       description?: string;
       author?: string;
-      transform?: { translate_y?: number; scale?: number; static_lighting?: boolean };
+      transform?: {
+        translate_y?: number;
+        translate_z?: number;
+        scale?: number;
+        static_lighting?: boolean;
+        floating?: boolean;
+      };
     };
   }>(
     '/api/admin/packages/:id',
@@ -816,6 +845,10 @@ export function registerAdminRoutes(
       const nextAuthor = body.author?.trim() || existing.author;
       const nextTranslateY =
         typeof body.transform?.translate_y === 'number' ? body.transform.translate_y : existing.translate_y;
+      const nextTranslateZ =
+        typeof body.transform?.translate_z === 'number'
+          ? body.transform.translate_z
+          : (existing.translate_z ?? 0.0);
       const nextScale =
         typeof body.transform?.scale === 'number' ? body.transform.scale : existing.scale;
       const nextStaticLighting =
@@ -824,6 +857,12 @@ export function registerAdminRoutes(
             ? 1
             : 0
           : existing.static_lighting;
+      const nextFloating =
+        body.transform?.floating !== undefined
+          ? body.transform.floating
+            ? 1
+            : 0
+          : (existing.floating ?? 0);
 
       if (!ALLOWED_CATEGORIES.has(nextCategory)) {
         return reply.status(400).send({ error: 'Bad Request', message: `Invalid category '${nextCategory}'` });
@@ -838,8 +877,10 @@ export function registerAdminRoutes(
       const manifestChanged =
         nextSlot !== existing.slot ||
         nextTranslateY !== existing.translate_y ||
+        nextTranslateZ !== (existing.translate_z ?? 0.0) ||
         nextScale !== existing.scale ||
-        nextStaticLighting !== existing.static_lighting;
+        nextStaticLighting !== existing.static_lighting ||
+        nextFloating !== (existing.floating ?? 0);
 
       if (manifestChanged && fs.existsSync(pkgPath)) {
         try {
@@ -850,8 +891,10 @@ export function registerAdminRoutes(
             manifestObj.slot = nextSlot;
             manifestObj.transform = {
               translate_y: nextTranslateY,
+              ...(nextTranslateZ !== 0 ? { translate_z: nextTranslateZ } : {}),
               scale: nextScale,
-              static_lighting: Boolean(nextStaticLighting)
+              static_lighting: Boolean(nextStaticLighting),
+              ...(nextFloating ? { floating: true } : {})
             };
             zip.updateFile('manifest.json', Buffer.from(JSON.stringify(manifestObj, null, 2), 'utf8'));
             zip.writeZip(pkgPath);
@@ -869,8 +912,10 @@ export function registerAdminRoutes(
         description: nextDesc,
         author: nextAuthor,
         translate_y: nextTranslateY,
+        translate_z: nextTranslateZ,
         scale: nextScale,
         static_lighting: nextStaticLighting,
+        floating: nextFloating,
         hash: nextHash
       });
 
@@ -965,6 +1010,142 @@ export function registerAdminRoutes(
       return reply.send({
         success: true,
         thumbnailFilename: thumbFilename,
+        item: updated,
+        revision: repo.getRevision()
+      });
+    }
+  );
+
+  // 10d. Replace, add, or remove package asset files (model / texture / animation)
+  fastify.post<{ Params: { id: string } }>(
+    '/api/admin/packages/:id/assets',
+    { preHandler: [requireAdmin, requirePermission('edit_cosmetics')] },
+    async (request, reply) => {
+      const id = request.params.id;
+      const existing = repo.getCosmeticById(id);
+      if (!existing) {
+        return reply.status(404).send({ error: 'Not Found', message: `Cosmetic '${id}' not found` });
+      }
+
+      const pkgPath = path.join(config.packagesDir, existing.package_filename);
+      if (!fs.existsSync(pkgPath)) {
+        return reply.status(404).send({ error: 'Not Found', message: 'Existing package ZIP file missing on disk' });
+      }
+
+      const zip = new AdmZip(pkgPath);
+      const manifestEntry = zip.getEntry('manifest.json');
+      const existingManifest = manifestEntry ? JSON.parse(manifestEntry.getData().toString('utf8')) : {};
+
+      const readEntryBuffer = (name?: string | null): { filename: string; buffer: Buffer } | undefined => {
+        if (!name) return undefined;
+        const entry = zip.getEntry(name) || zip.getEntry(path.basename(name));
+        if (!entry) return undefined;
+        return { filename: path.basename(name), buffer: entry.getData() };
+      };
+
+      let modelAsset = readEntryBuffer(existingManifest.model || existing.model_filename);
+      let textureAsset = readEntryBuffer(existingManifest.texture || existing.texture_filename);
+      let animAsset = readEntryBuffer(existingManifest.animation || existing.animation_filename);
+      let idleAnimation: string = existingManifest.idle_animation ?? existing.idle_animation ?? '';
+      let removeAnimation = false;
+      const changedLabels: string[] = [];
+
+      const parts = request.parts();
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          const chunks: Buffer[] = [];
+          for await (const chunk of part.file) chunks.push(chunk);
+          const buf = Buffer.concat(chunks);
+          if (buf.length === 0) continue;
+          const filename = path.basename(part.filename || 'file');
+
+          if (part.fieldname === 'model') {
+            if (!filename.toLowerCase().endsWith('.json')) {
+              return reply.status(400).send({ error: 'Bad Request', message: 'Model file must be .geo.json / .json' });
+            }
+            modelAsset = { filename, buffer: buf };
+            changedLabels.push(`model=${filename}`);
+          } else if (part.fieldname === 'texture') {
+            const ext = path.extname(filename).toLowerCase();
+            if (!['.png', '.apng', '.webp', '.gif', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff'].includes(ext)) {
+              return reply.status(400).send({ error: 'Bad Request', message: `Unsupported texture extension '${ext}'` });
+            }
+            textureAsset = { filename, buffer: buf };
+            changedLabels.push(`texture=${filename}`);
+          } else if (part.fieldname === 'animation') {
+            if (!filename.toLowerCase().endsWith('.json')) {
+              return reply.status(400).send({ error: 'Bad Request', message: 'Animation file must be .animation.json / .json' });
+            }
+            animAsset = { filename, buffer: buf };
+            removeAnimation = false;
+            changedLabels.push(`animation=${filename}`);
+          }
+        } else {
+          if (part.fieldname === 'removeAnimation' && String(part.value) === 'true') {
+            removeAnimation = true;
+          } else if (part.fieldname === 'idleAnimation') {
+            idleAnimation = String(part.value || '').trim();
+            changedLabels.push(`idle=${idleAnimation || '(auto)'}`);
+          }
+        }
+      }
+
+      if (!modelAsset || !textureAsset) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'Package must contain both a model and texture' });
+      }
+
+      if (removeAnimation) {
+        animAsset = undefined;
+        idleAnimation = '';
+        changedLabels.push('removed animation');
+      }
+
+      const buildResult = await buildCosmeticPackage({
+        id: existing.id,
+        version: existing.version,
+        slot: existing.slot,
+        transform: {
+          translate_y: existing.translate_y,
+          translate_z: existing.translate_z ?? 0.0,
+          scale: existing.scale,
+          static_lighting: Boolean(existing.static_lighting),
+          floating: Boolean(existing.floating)
+        },
+        model: modelAsset,
+        texture: textureAsset,
+        animation: animAsset ? { ...animAsset, idleAnimation: idleAnimation || undefined } : undefined
+      });
+
+      fs.writeFileSync(pkgPath, buildResult.zipBuffer);
+
+      const hasAnimatedTexture = Boolean(
+        buildResult.manifestObj.texture_frames && buildResult.manifestObj.texture_frames > 1
+      );
+      const updated = repo.updateCosmeticAssets(id, {
+        model_filename: buildResult.manifestObj.model,
+        texture_filename: buildResult.manifestObj.texture,
+        animation_filename: buildResult.manifestObj.animation || null,
+        idle_animation: buildResult.manifestObj.animation ? (idleAnimation || null) : null,
+        is_animated: buildResult.manifestObj.animation || hasAnimatedTexture ? 1 : 0,
+        hash: buildResult.hash
+      });
+
+      if (updated) {
+        repo.addAuditLog({
+          action: 'COSMETIC_UPDATE',
+          actorId: request.admin!.discordId || request.admin!.id,
+          actorName: request.admin!.username,
+          target: `#${updated.cosmetic_number} ${updated.id}`,
+          details: `Updated package assets: ${changedLabels.join(', ') || 'rebuilt package'}`
+        });
+        await discordBot?.logCosmeticAction('updated', updated, request.admin!.username);
+        if (updated.status === 'published') {
+          await discordBot?.syncCosmeticToCatalog(updated);
+        }
+      }
+
+      return reply.send({
+        success: true,
         item: updated,
         revision: repo.getRevision()
       });

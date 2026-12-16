@@ -74,7 +74,7 @@ describe('Packaging & Manifest Generation Tests', () => {
     assert.strictEqual(manifest.id, 'cozmetics:blood_wings');
     assert.strictEqual(manifest.version, '2.1.0');
     assert.strictEqual(manifest.model, 'wings.geo.json');
-    assert.strictEqual(manifest.texture, 'wings.webp');
+    assert.strictEqual(manifest.texture, 'wings.png');
     assert.strictEqual(manifest.slot, 'BODY');
     assert.strictEqual(manifest.animation, 'wings.animation.json');
     assert.strictEqual(manifest.idle_animation, 'animation.test.idle');

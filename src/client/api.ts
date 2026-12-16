@@ -172,7 +172,13 @@ export async function updateCosmetic(
     slot?: string;
     description?: string;
     author?: string;
-    transform?: { translate_y?: number; scale?: number; static_lighting?: boolean };
+    transform?: {
+      translate_y?: number;
+      translate_z?: number;
+      scale?: number;
+      static_lighting?: boolean;
+      floating?: boolean;
+    };
   }
 ): Promise<CosmeticItem> {
   const res = await fetch(`/api/admin/packages/${encodeURIComponent(id)}`, {
@@ -197,6 +203,18 @@ export async function uploadCosmeticThumbnail(id: string, file: File): Promise<C
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.message || 'Failed to upload thumbnail');
+  }
+  return data.item;
+}
+
+export async function updateCosmeticAssets(id: string, formData: FormData): Promise<CosmeticItem> {
+  const res = await fetch(`/api/admin/packages/${encodeURIComponent(id)}/assets`, {
+    method: 'POST',
+    body: formData
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || 'Failed to update package assets');
   }
   return data.item;
 }

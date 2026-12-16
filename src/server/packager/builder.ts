@@ -3,12 +3,15 @@ import { Writable } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import sharp from 'sharp';
 import { validatePackageZip, computeSha256Buffer } from './validator.js';
 
 export interface ManifestTransform {
   translate_y: number;
+  translate_z?: number;
   scale: number;
   static_lighting: boolean;
+  floating?: boolean;
 }
 
 export interface ManifestSchema {
@@ -16,6 +19,8 @@ export interface ManifestSchema {
   version: string;
   model: string;
   texture: string;
+  texture_frames?: number;
+  texture_frame_duration_ms?: number;
   slot: string;
   transform: ManifestTransform;
   animation?: string;
@@ -48,21 +53,51 @@ export async function buildCosmeticPackage(input: BuildPackageInput): Promise<Bu
   const version = input.version?.trim() || '1.0.0';
   const slot = (input.slot || 'BODY').toUpperCase();
 
+  const translateZ = typeof input.transform?.translate_z === 'number' ? input.transform.translate_z : 0.0;
+  const floating = Boolean(input.transform?.floating);
+
   const transform: ManifestTransform = {
     translate_y: typeof input.transform?.translate_y === 'number' ? input.transform.translate_y : 0.0,
+    ...(translateZ !== 0 ? { translate_z: translateZ } : {}),
     scale: typeof input.transform?.scale === 'number' ? input.transform.scale : 1.0,
-    static_lighting: Boolean(input.transform?.static_lighting)
+    static_lighting: Boolean(input.transform?.static_lighting),
+    ...(floating ? { floating: true } : {})
   };
 
-  // 2. Prepare paths inside ZIP
+  // 2. Prepare paths inside ZIP (auto-convert real WebP/GIF/APNG textures to lossless PNG spritesheets)
   const modelZipPath = path.basename(input.model.filename);
-  const textureZipPath = path.basename(input.texture.filename);
+  let textureZipPath = path.basename(input.texture.filename);
+  let textureBuffer = input.texture.buffer;
+  let textureFrames: number | undefined;
+  let textureFrameDurationMs: number | undefined;
+
+  const texExt = path.extname(textureZipPath).toLowerCase();
+  if (texExt === '.webp' || texExt === '.gif' || texExt === '.apng') {
+    try {
+      const meta = await sharp(input.texture.buffer, { animated: true }).metadata();
+      const pages = meta.pages && meta.pages > 1 ? meta.pages : 1;
+      const pngBuffer = await sharp(input.texture.buffer, { animated: true }).png().toBuffer();
+      const base = path.basename(textureZipPath, path.extname(textureZipPath));
+      textureZipPath = `${base}.png`;
+      textureBuffer = pngBuffer;
+      if (pages > 1) {
+        textureFrames = pages;
+        const firstDelay = Array.isArray(meta.delay) && meta.delay.length > 0 ? meta.delay[0] : 100;
+        textureFrameDurationMs = Math.max(20, Math.round(firstDelay || 100));
+      }
+    } catch {
+      // Leave synthetic/non-image test buffers untouched
+    }
+  }
 
   const manifestObj: ManifestSchema = {
     id: fullId,
     version,
     model: modelZipPath,
     texture: textureZipPath,
+    ...(textureFrames && textureFrames > 1
+      ? { texture_frames: textureFrames, texture_frame_duration_ms: textureFrameDurationMs }
+      : {}),
     slot,
     transform
   };
@@ -83,7 +118,7 @@ export async function buildCosmeticPackage(input: BuildPackageInput): Promise<Bu
   const entries: Array<{ name: string; buffer: Buffer }> = [
     { name: 'manifest.json', buffer: manifestBuffer },
     { name: modelZipPath, buffer: input.model.buffer },
-    { name: textureZipPath, buffer: input.texture.buffer }
+    { name: textureZipPath, buffer: textureBuffer }
   ];
 
   if (animationZipPath && input.animation) {

@@ -52,8 +52,10 @@ export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository,
         author: item.author,
         transform: {
           translate_y: item.translate_y,
+          translate_z: item.translate_z ?? 0.0,
           scale: item.scale,
-          static_lighting: Boolean(item.static_lighting)
+          static_lighting: Boolean(item.static_lighting),
+          floating: Boolean(item.floating)
         }
       };
     });
@@ -100,8 +102,10 @@ export function registerPublicRoutes(fastify: FastifyInstance, repo: Repository,
       author: item.author,
       transform: {
         translate_y: item.translate_y,
+        translate_z: item.translate_z ?? 0.0,
         scale: item.scale,
-        static_lighting: Boolean(item.static_lighting)
+        static_lighting: Boolean(item.static_lighting),
+        floating: Boolean(item.floating)
       }
     });
   });

@@ -94,6 +94,8 @@ export function initDatabase(dbPath: string): DatabaseSync {
 
   ensureColumn('cosmetics', 'cosmetic_number', 'INTEGER');
   ensureColumn('cosmetics', 'discord_message_id', 'TEXT');
+  ensureColumn('cosmetics', 'translate_z', 'REAL NOT NULL DEFAULT 0.0');
+  ensureColumn('cosmetics', 'floating', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cosmetics_number ON cosmetics(cosmetic_number)');
 
   // Backfill cosmetic_number starting at 100 for any existing cosmetics without one

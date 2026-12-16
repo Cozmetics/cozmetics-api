@@ -41,8 +41,10 @@ export interface CosmeticRecord {
   animation_filename: string | null;
   idle_animation: string | null;
   translate_y: number;
+  translate_z?: number;
   scale: number;
   static_lighting: number;
+  floating?: number;
   status: 'published' | 'draft' | 'unpublished';
   created_at: number;
   updated_at: number;
@@ -161,12 +163,12 @@ export class Repository {
         id, cosmetic_number, discord_message_id, name, category, slot, version, hash,
         package_filename, thumbnail_filename, description, author, is_animated,
         model_filename, texture_filename, animation_filename, idle_animation,
-        translate_y, scale, static_lighting, status, created_at, updated_at
+        translate_y, translate_z, scale, static_lighting, floating, status, created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
 
@@ -189,8 +191,10 @@ export class Repository {
       item.animation_filename,
       item.idle_animation,
       item.translate_y,
+      item.translate_z ?? 0.0,
       item.scale,
       item.static_lighting,
+      item.floating ?? 0,
       item.status,
       existing ? existing.created_at : item.created_at,
       item.updated_at
@@ -213,8 +217,10 @@ export class Repository {
       description: string;
       author: string;
       translate_y: number;
+      translate_z?: number;
       scale: number;
       static_lighting: number;
+      floating?: number;
       thumbnail_filename?: string;
       hash?: string;
     }
@@ -227,7 +233,8 @@ export class Repository {
       .prepare(`
         UPDATE cosmetics
         SET name = ?, category = ?, slot = ?, description = ?, author = ?,
-            translate_y = ?, scale = ?, static_lighting = ?, thumbnail_filename = ?, hash = ?, updated_at = ?
+            translate_y = ?, translate_z = ?, scale = ?, static_lighting = ?, floating = ?,
+            thumbnail_filename = ?, hash = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -237,10 +244,49 @@ export class Repository {
         updates.description,
         updates.author,
         updates.translate_y,
+        updates.translate_z ?? existing.translate_z ?? 0.0,
         updates.scale,
         updates.static_lighting,
+        updates.floating ?? existing.floating ?? 0,
         updates.thumbnail_filename ?? existing.thumbnail_filename,
         updates.hash ?? existing.hash,
+        now,
+        id
+      );
+
+    this.bumpRevision();
+    return this.getCosmeticById(id);
+  }
+
+  updateCosmeticAssets(
+    id: string,
+    updates: {
+      model_filename: string;
+      texture_filename: string;
+      animation_filename: string | null;
+      idle_animation: string | null;
+      is_animated: number;
+      hash: string;
+    }
+  ): CosmeticRecord | null {
+    const existing = this.getCosmeticById(id);
+    if (!existing) return null;
+
+    const now = Date.now();
+    this.db
+      .prepare(`
+        UPDATE cosmetics
+        SET model_filename = ?, texture_filename = ?, animation_filename = ?,
+            idle_animation = ?, is_animated = ?, hash = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        updates.model_filename,
+        updates.texture_filename,
+        updates.animation_filename,
+        updates.idle_animation,
+        updates.is_animated,
+        updates.hash,
         now,
         id
       );
