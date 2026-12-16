@@ -393,6 +393,7 @@ export class CozmeticsDiscordBot {
     const cmdId = this.repo.getSetting('commands_channel_id');
     const sticky = this.getStickyConfig();
     const react = this.getAutoReactConfig();
+    const locked = this.repo.getSetting('catalog_reactions_locked') === 'true';
 
     const embed = new EmbedBuilder()
       .setTitle('Cozmetics Bot & Channel Setup')
@@ -404,7 +405,8 @@ export class CozmeticsDiscordBot {
           `• **Catalog Showcase:** ${this.describeChannel(catId)}\n` +
           `• **Commands Channel:** ${this.describeChannel(cmdId)}\n\n` +
           `• **Sticky Footer Message:** ${sticky.enabled ? `\`ON\` — *${sticky.title}*` : '`OFF`'}\n` +
-          `• **Auto-React on Catalog:** ${react.enabled ? `\`ON\` — ${react.emojis.join(' ')}` : '`OFF`'}`
+          `• **Auto-React on Catalog:** ${react.enabled ? `\`ON\` — ${react.emojis.join(' ')}` : '`OFF`'}\n` +
+          `• **Catalog Channel Lock:** ${locked ? '`LOCKED` (users can only click bot reactions)' : '`UNLOCKED`'}`
       )
       .setFooter({ text: 'Only you can see this setup panel.' });
 
@@ -458,9 +460,20 @@ export class CozmeticsDiscordBot {
         .setStyle(ButtonStyle.Danger)
     );
 
+    const row5 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId('setup_clean_reactions')
+        .setLabel('Clean Reactions')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('setup_toggle_reaction_lock')
+        .setLabel(locked ? 'Unlock Catalog Reactions' : 'Lock Catalog Reactions')
+        .setStyle(locked ? ButtonStyle.Success : ButtonStyle.Primary)
+    );
+
     return {
       embeds: [embed],
-      components: [row1, row2, row3, row4]
+      components: [row1, row2, row3, row4, row5]
     };
   }
 
@@ -641,7 +654,9 @@ export class CozmeticsDiscordBot {
 
     if (interaction.customId === 'setup_react_open') {
       const react = this.getAutoReactConfig();
-      const modal = new ModalBuilder().setCustomId('setup_react_submit').setTitle('Configure Auto-React on Catalog');
+      const emoji1 = react.emojis[0] || '❤️';
+      const emoji2 = react.emojis[1] || '';
+      const modal = new ModalBuilder().setCustomId('setup_react_submit').setTitle('Configure Auto-React (Up to 2)');
       modal.addComponents(
         new ActionRowBuilder<TextInputBuilder>().addComponents(
           new TextInputBuilder()
@@ -653,14 +668,36 @@ export class CozmeticsDiscordBot {
         ),
         new ActionRowBuilder<TextInputBuilder>().addComponents(
           new TextInputBuilder()
-            .setCustomId('auto_react_emojis')
-            .setLabel('Emojis (comma-separated, e.g. ❤️,🔥)')
+            .setCustomId('auto_react_emoji_1')
+            .setLabel('Reaction 1 (emoji or custom <:name:id>)')
             .setStyle(TextInputStyle.Short)
             .setRequired(false)
-            .setValue(react.raw)
+            .setValue(emoji1)
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId('auto_react_emoji_2')
+            .setLabel('Reaction 2 (optional second reaction)')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(false)
+            .setValue(emoji2)
         )
       );
       await interaction.showModal(modal);
+      return;
+    }
+
+    if (interaction.customId === 'setup_clean_reactions') {
+      await interaction.deferUpdate();
+      const result = await this.cleanCatalogReactions();
+      await interaction.editReply(this.buildSetupPanelPayload(result));
+      return;
+    }
+
+    if (interaction.customId === 'setup_toggle_reaction_lock') {
+      await interaction.deferUpdate();
+      const result = await this.toggleCatalogReactionLock();
+      await interaction.editReply(this.buildSetupPanelPayload(result));
       return;
     }
 
@@ -763,11 +800,13 @@ export class CozmeticsDiscordBot {
     if (interaction.customId === 'setup_react_submit') {
       const enabledRaw = interaction.fields.getTextInputValue('auto_react_enabled').trim().toLowerCase();
       const enabled = enabledRaw === 'on' || enabledRaw === 'true' || enabledRaw === 'yes';
-      const emojis = interaction.fields.getTextInputValue('auto_react_emojis').trim();
+      const e1 = interaction.fields.getTextInputValue('auto_react_emoji_1').trim();
+      const e2 = interaction.fields.getTextInputValue('auto_react_emoji_2').trim();
+      const combined = [e1, e2].filter(Boolean).slice(0, 2).join(',');
 
       this.repo.setSetting('auto_react_enabled', String(enabled));
-      if (emojis) {
-        this.repo.setSetting('auto_react_emojis', emojis);
+      if (combined) {
+        this.repo.setSetting('auto_react_emojis', combined);
       }
 
       this.repo.addAuditLog({
@@ -775,7 +814,7 @@ export class CozmeticsDiscordBot {
         actorId: interaction.user.id,
         actorName: interaction.user.username,
         target: 'Auto-React',
-        details: `Updated auto-react (${enabled ? 'ON' : 'OFF'}: ${emojis || 'default'})`
+        details: `Updated auto-react (${enabled ? 'ON' : 'OFF'}: ${combined || 'default'})`
       });
 
       await interaction.reply({
@@ -1079,8 +1118,80 @@ export class CozmeticsDiscordBot {
   private async applyAutoReactions(msg: Message): Promise<void> {
     const react = this.getAutoReactConfig();
     if (!react.enabled || react.emojis.length === 0) return;
-    for (const emoji of react.emojis) {
+    for (const emoji of react.emojis.slice(0, 2)) {
       await msg.react(emoji).catch(() => {});
+    }
+  }
+
+  private async cleanCatalogReactions(): Promise<string> {
+    const channel = await this.getTextChannel(this.repo.getSetting('catalog_channel_id'));
+    if (!channel) {
+      return 'Catalog Showcase channel is not configured or unreachable.';
+    }
+
+    const stickyId = this.repo.getSetting('sticky_message_id');
+    const seen = new Map<string, Message>();
+
+    try {
+      const recent = await channel.messages.fetch({ limit: 100 });
+      for (const m of recent.values()) {
+        if (m.id !== stickyId) seen.set(m.id, m);
+      }
+    } catch {
+      // Fallback to tracked items below
+    }
+
+    const items = this.repo.getAllCosmetics();
+    for (const item of items) {
+      if (item.discord_message_id && item.discord_message_id !== stickyId && !seen.has(item.discord_message_id)) {
+        try {
+          const msg = await channel.messages.fetch(item.discord_message_id);
+          seen.set(msg.id, msg);
+        } catch {
+          // Ignore deleted messages
+        }
+      }
+    }
+
+    let cleaned = 0;
+    for (const msg of seen.values()) {
+      try {
+        await msg.reactions.removeAll();
+        await this.applyAutoReactions(msg);
+        cleaned++;
+      } catch {
+        // Missing ManageMessages or message deleted
+      }
+    }
+
+    return `Cleaned all reactions on **${cleaned}** catalog message(s) and re-applied configured bot reactions.`;
+  }
+
+  private async toggleCatalogReactionLock(): Promise<string> {
+    const channel = await this.getTextChannel(this.repo.getSetting('catalog_channel_id'));
+    if (!channel) {
+      return 'Catalog Showcase channel is not configured or unreachable.';
+    }
+
+    const nextLocked = this.repo.getSetting('catalog_reactions_locked') !== 'true';
+    try {
+      if (channel.guild.members.me) {
+        await channel.permissionOverwrites.edit(channel.guild.members.me, {
+          AddReactions: true,
+          ManageMessages: true,
+          SendMessages: true
+        });
+      }
+      await channel.permissionOverwrites.edit(channel.guild.roles.everyone, {
+        AddReactions: nextLocked ? false : null,
+        SendMessages: nextLocked ? false : null
+      });
+      this.repo.setSetting('catalog_reactions_locked', String(nextLocked));
+      return nextLocked
+        ? 'Catalog channel **LOCKED**: users can only click the bot’s reactions.'
+        : 'Catalog channel **UNLOCKED**: `@everyone` reaction/message overrides cleared.';
+    } catch (err: any) {
+      return `Failed to update channel permissions: ${err?.message || 'Missing Manage Channels / Manage Roles permission'}`;
     }
   }
 

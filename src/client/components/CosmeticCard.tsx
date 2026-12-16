@@ -95,15 +95,17 @@ export const CosmeticCard: React.FC<CosmeticCardProps> = ({
               <FileCode size={14} />
               <span>Manifest</span>
             </button>
-            <a
-              href={packageDownloadUrl}
-              className="btn-secondary action-btn-sm"
-              download
-              title="Download verified ZIP package"
-            >
-              <Download size={14} />
-              <span>ZIP</span>
-            </a>
+            {isAdmin && (
+              <a
+                href={packageDownloadUrl}
+                className="btn-secondary action-btn-sm"
+                download
+                title="Download verified ZIP package"
+              >
+                <Download size={14} />
+                <span>ZIP</span>
+              </a>
+            )}
           </div>
 
           {isAdmin && (
